@@ -6,6 +6,7 @@
 ---
 
 ## Table of Contents
+- [The 60-Second Big Picture (Read This First)](#the-60-second-big-picture-read-this-first)
 - [Part 1: Core Modern Angular & Signals Rapid Revision](#part-1-core-modern-angular--signals-rapid-revision)
   - [1.1 Standalone Components & Directives](#11-standalone-components--directives)
   - [1.2 Built-in Control Flow (@if, @for, @switch)](#12-built-in-control-flow-if-for-switch)
@@ -18,6 +19,19 @@
   - [1.9 Functional Interceptors & Route Guards](#19-functional-interceptors--route-guards)
   - [1.10 Modern State Management with SignalStore](#110-modern-state-management-with-signalstore)
 - [Part 2: Top 30 High-Frequency Angular Screening Questions & Answers](#part-2-top-30-high-frequency-angular-screening-questions--answers)
+
+---
+
+# The 60-Second Big Picture (Read This First)
+
+Modern Angular (v16–v18+) dropped heavy boilerplate (`NgModule`, class guards, giant tree checks) in favor of **Standalone components**, **Signals**, and **functional APIs**:
+
+| Pillar | Questions | Simple Idea to Remember |
+| :--- | :--- | :--- |
+| **1. Components & Lifecycle** | `Q1`, `Q3`–`Q5`, `Q16`–`Q17`, `Q28`–`Q29` | Load data in `ngOnInit`, clean up in `ngOnDestroy`, pass data with `input()`/`output()`/`model()`, use `@for (...; track id)`, and use `host: {}` instead of `@HostBinding`. |
+| **2. Signals & Change Detection** | `Q2`, `Q8`, `Q14`–`Q15`, `Q20`–`Q21` | Signals hold current state and update only the exact DOM elements reading them. Always update signal arrays/objects immutably (`.update(...)` with spread), never `.push()`. |
+| **3. RxJS, Forms & HTTP** | `Q6`, `Q9`–`Q13`, `Q18`–`Q19`, `Q27`, `Q30` | Use `switchMap` for search, `exhaustMap` for Submit, `takeUntilDestroyed()` so subscriptions don't leak, `HttpInterceptorFn` for JWT tokens, and `shareReplay({ refCount: true })`. |
+| **4. Performance, SSR & Security** | `Q7`, `Q22`–`Q26` | Split heavy UI with `@defer (on viewport)`, sanitize HTML automatically against XSS, avoid direct `ElementRef` in SSR, and turn on `provideClientHydration()`. |
 
 ---
 
@@ -68,7 +82,7 @@ NgRx SignalStore provides lightweight, modular state management. Each state slic
 **Lifecycle hooks** means the deterministic sequence of methods Angular executes from component creation to DOM teardown.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular manages components through a strict lifecycle sequence: **ngOnChanges** checks property bindings when parent inputs mutate, followed by **ngOnInit** which runs once to dispatch initial data loading. Content projection hooks resolve before view rendering hooks verify the DOM tree. Finally, **ngOnDestroy** cleans active resources before DOM teardown. The framework strictly enforces **unidirectional data flow**—preventing property changes during render passes. In my project, moving HTTP requests to **ngOnInit** prevented blank screen initialization failures.
+Angular runs component hooks in a clear order. **ngOnChanges** runs first whenever parent inputs change, followed once by **ngOnInit** where we fetch initial data. Projected content hooks run next, then view hooks once the component's HTML renders. Finally, **ngOnDestroy** cleans up timers or subscriptions before the component is removed. Angular enforces **unidirectional data flow**, so never change parent bindings mid-render.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ngOnInit** — runs once after input validation completes
@@ -117,7 +131,7 @@ Angular compiles component templates into view definition nodes. The runtime tra
 **Signal** means a synchronous reactive value holding state, while an Observable streams asynchronous events over time.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Signal** holds a synchronous value that always represents current state and notifies readers through a dependency graph. An **Observable** streams asynchronous events over time, excelling at cancellation, debounce timing, and WebSocket feeds. The bridge function **toSignal()** converts observable streams into reactive signals with automatic teardown tied to the host lifecycle. Signals provide **fine-grained reactivity**—updating only affected DOM nodes without zone checking. In my project, migrating view models to signals eliminated zone checking overhead across fifty widgets.
+A **Signal** holds synchronous UI state that always has a current value right now. When it updates, Angular uses **fine-grained reactivity** to refresh only the exact DOM spots reading it—skipping full tree checks. An **Observable** handles async event streams over time, like HTTP calls, debounced search, or WebSockets. Using **toSignal()** turns an Observable into a Signal and auto-unsubscribes when the component destroys.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Signal** — synchronous reactive value notifying dependent readers
@@ -257,7 +271,7 @@ View queries traverse the component view hierarchy, while content queries traver
 **Structural directives** means directives modifying DOM layout by adding or removing elements, unlike attribute directives altering appearance.
 
 **🗣️ Spoken answer (30–45 seconds)**
-While traditional **structural directives** modify DOM layout by adding, removing, or replacing elements, modern Angular uses compiler-level control blocks. In contrast, **attribute directives** change appearance or behavior of existing elements without altering DOM structure. When rendering collections, the modern @for loop mandates a **track expression**—a unique identifier preserving DOM element identity during array mutations. This lowers directly into **ɵɵrepeater** instructions, eliminating directive class allocations. In my project, replacing *ngFor with @for and unique keys eliminated unnecessary table re-renders.
+**Structural directives** (like `*ngIf` and `*ngFor`) add or remove HTML elements from the page. **Attribute directives** (like `ngClass` or custom highlighters) change how an existing element looks or behaves. Today, Angular replaces `*ngFor` with `@for`, which requires a unique **track expression** (`track item.id`) so unchanged DOM rows aren't destroyed on updates. Because `@for` compiles straight to **ɵɵrepeater** instructions, tables render faster with zero directive wrapper overhead.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Structural directives** — modify DOM layout by adding or removing elements
@@ -304,7 +318,7 @@ Modern control flow lowers into native instructions like ɵɵconditional and ɵ�
 **Pure pipe** means a pipe executing only when input references change, caching results for identical values.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular pipes transform values inside template expressions. A **pure pipe** executes only when its input arguments change by reference, using **memoization**—a caching technique storing calculation results for identical inputs. Conversely, an **impure pipe** executes during every change detection cycle regardless of whether inputs mutated. Running expensive calculations inside an impure pipe causes frame drops and sluggish scrolling. In my project, replacing an impure search filter with a computed signal boosted table rendering to sixty frames per second.
+Angular pipes format values inside templates, like dates or currencies. A **pure pipe** only reruns when its input value or object reference actually changes, using **memoization** to reuse the cached output. An **impure pipe** reruns on *every* click, scroll, or mouse move—even if nothing changed—causing UI lag. Replacing an impure search filter pipe with a `computed()` signal kept our list scrolling at 60 fps.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Pure pipe** — executes only on input primitive or reference changes
@@ -353,7 +367,7 @@ The compiler assigns a transform cache slot to pure pipes, evaluating them only 
 **Root provider** means an application-wide tree-shakeable singleton, whereas a component provider scopes instances to component lifecycles.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular utilizes **hierarchical DI**—a system resolving dependencies by traversing injector trees upward from elements to the root. Registering services with **providedIn: 'root'** creates an application-wide singleton that enables **tree-shaking**—allowing bundlers to strip unused services from production bundles. Conversely, declaring **component providers** creates an isolated service instance scoped strictly to that component's lifecycle and its children. When the component unmounts, its scoped service destroys. In my project, scoping modal form state to component-level providers guaranteed automatic memory cleanup on close.
+Angular uses **hierarchical DI**, walking up the component tree to find a matching service provider. Registering with **providedIn: 'root'** creates one app-wide singleton and enables **tree-shaking**, dropping unused services from the final JS bundle. Declaring **component providers** (`providers: [MyStore]`) gives that component and its children their own private instance. When the component closes, Angular destroys that private service automatically—great for modal form state.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **providedIn: 'root'** — registers an application-wide tree-shakeable singleton service
@@ -400,7 +414,7 @@ Angular resolves dependencies by traversing the ElementInjector tree upward. If 
 **Change detection** means the process synchronizing component state with DOM views during asynchronous runtime events.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **change detection** mechanism synchronizes component property states with the browser DOM whenever asynchronous tasks finish. The default strategy checks every component in the tree, whereas the **OnPush strategy** prunes clean subtrees—re-evaluating views only when input references mutate, signals update, or local events fire. If state changes outside inputs, calling **markForCheck()** flags the component and its ancestors dirty for verification in the upcoming pass. In my project, migrating fifty dashboard cards to OnPush reduced change detection cycles by seventy percent.
+**Change detection** is how Angular updates the browser DOM after clicks, timers, or HTTP calls finish. Default mode checks every single component in the whole tree every time. The **OnPush strategy** skips clean branches, re-checking a component only when its `@Input` reference changes, a Signal updates, or a template event fires inside it. If external code mutates state, calling **markForCheck()** flags the component for the next pass.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Change detection** — engine process synchronizing component state with DOM
@@ -498,7 +512,7 @@ Higher-order operators manage inner subscription references, handling inner comp
 **Lazy loading** means downloading component code on demand, while functional guards protect routes using lightweight functions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Modern routing achieves code splitting through **loadComponent**—a router instruction lazily importing standalone component chunks via dynamic import expressions. To secure navigation, modern applications employ **CanActivateFn**—a functional guard that uses inject() to verify user authentication without class boilerplate. Instead of calling imperative router navigations, guards return an atomic **UrlTree**—a redirect object preventing competing navigation race conditions. In my project, converting module routing to lazy standalone components reduced initial bundle download size by forty percent.
+Lazy loading splits heavy features into separate JavaScript files downloaded only when a user opens that route. Using **loadComponent** loads a standalone component on demand via dynamic `import()`. To protect private pages, modern Angular uses **CanActivateFn**—a simple function calling `inject()` instead of a heavy guard class. Rather than navigating imperatively, return a **UrlTree** redirect cleanly so competing redirects never race.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **loadComponent** — lazily imports standalone component JavaScript chunks dynamically
@@ -594,7 +608,7 @@ Form controls extend AbstractControl, maintaining status flags like VALID, INVAL
 **HttpInterceptorFn** means a functional middleware that intercepts, clones, and attaches headers to outgoing HTTP requests.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Modern Angular configures network middleware using **HttpInterceptorFn**—a functional interceptor registered via provideHttpClient. Because HTTP requests are immutable objects, the interceptor performs **request cloning**—creating modified copies using req.clone() to attach a **JWT bearer token** in the Authorization header. It forwards the request by calling next(clonedReq) and intercepts errors using catchError for token refresh or redirects. In my project, a functional auth interceptor injected bearer tokens into all protected endpoints and handled session timeouts centrally.
+Modern Angular uses **HttpInterceptorFn**, a lightweight function registered via `provideHttpClient()`, to inspect every outgoing HTTP call in one place. Because `HttpRequest` objects are immutable, you use **request cloning** (`req.clone()`) to attach a **JWT bearer token** header. Next, call `next(clonedReq)` and pipe `catchError` to handle `401` refreshes or logouts centrally across the entire app.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **HttpInterceptorFn** — functional middleware intercepting and transforming HTTP traffic
@@ -641,7 +655,7 @@ Functional interceptors chain as an onion-style pipeline. The final handler invo
 **Memory leak** means retaining unreleased object references in memory, preventing garbage collection of destroyed component trees.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Memory leaks occur when long-lived services, uncancelled timers, or active subscriptions hold closures referencing destroyed components, resulting in a **detached DOM tree**—a set of orphaned DOM nodes retained in memory. Modern Angular prevents leaks using **takeUntilDestroyed()**—an operator tying observable lifetimes directly to the active injection context. Developers can also inject **DestroyRef**—an injectable token executing cleanup callbacks when the host destroys. In my project, adopting takeUntilDestroyed across fifty modal subscriptions eliminated memory creep during user sessions.
+Angular memory leaks happen when open RxJS subscriptions or timers keep holding references to closed components, leaving a **detached DOM tree** stuck in RAM. Modern Angular fixes this cleanly with **takeUntilDestroyed()**, which automatically unsubscribes as soon as the component destroys. For manual timers or event listeners, inject **DestroyRef** and register cleanup via `onDestroy()`. Using `takeUntilDestroyed()` across modals stopped our session memory creep.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **takeUntilDestroyed()** — operator unsubscribing streams automatically on component destruction
@@ -778,7 +792,7 @@ Signal nodes execute `equal(prevValue, nextValue)`. If true, the node returns wi
 **ExpressionChangedError** means a binding value changed during the development verification pass after change detection finished.
 
 **🗣️ Spoken answer (30–45 seconds)**
-This development-only error enforces **unidirectional data flow**—the fundamental architectural rule requiring parent data to flow downward without child mutations during rendering. After change detection runs, Angular executes a **verification pass**—a development-only sweep asserting that template bindings have not altered since evaluation. Modifying parent properties inside **ngAfterViewInit** violates this rule and triggers the error. The fix involves moving updates to ngOnInit or wrapping them in queueMicrotask. In my project, migrating component bindings to signals eliminated this timing error.
+This dev-only error enforces **unidirectional data flow**, meaning parent values must flow down without child components mutating them mid-render. Right after rendering, Angular runs a second **verification pass** in dev mode to confirm nothing changed behind its back. Changing a parent property inside **ngAfterViewInit** breaks that rule and throws the error. Moving the update to `ngOnInit` or using Signals fixes it cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Unidirectional data flow** — rule stating data must flow strictly downward
@@ -916,7 +930,7 @@ forkJoin buffers the latest emission of each stream. When its completion countdo
 **Subject** means a multicast observable, whereas BehaviorSubject requires seed values and ReplaySubject replays buffered histories.
 
 **🗣️ Spoken answer (30–45 seconds)**
-RxJS subjects serve as both observables and observers. A plain **Subject** emits only future values to subscribers, retaining no history. A **BehaviorSubject** requires an initial seed value, always holds its current state, and replays that value immediately to late subscribers. A **ReplaySubject** buffers a specified count of historical values without requiring an initial value, replaying them even after completion. In my project, BehaviorSubject shared authenticated user profile state across services before we migrated to modern Angular Signals.
+RxJS subjects act as both an Observable and an Observer so multiple listeners can share one stream. A plain **Subject** sends only new future values and keeps zero history. A **BehaviorSubject** starts with an initial value, always holds its latest state, and sends that value right away to late subscribers. A **ReplaySubject** remembers the last N values without needing a starting value. Today, Signals handle most BehaviorSubject state cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Subject** — multicast observable emitting only future values to subscribers
@@ -962,7 +976,7 @@ BehaviorSubject overrides `_subscribe` to call `next()` immediately with its int
 **Signal state service** means an injectable singleton holding writable signals and exposing read-only signals to components.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Sharing state across unrelated components in modern Angular relies on an **injectable service** registered with providedIn: 'root'. The service manages private writable signals and exposes them publicly using **asReadonly()**—a method preventing external consumers from mutating state directly. Consumers read state and create derived values via **computed()** signals with zero subscription overhead. For complex global stores, teams adopt NgRx SignalStore. In my project, a signal state service synchronized global cart counts across the header, product list, and checkout sidebar.
+To share global state across unrelated components, create an **injectable service** with `providedIn: 'root'`. Keep writable signals private inside the service so random components cannot overwrite state directly. Expose read-only views to components using **asReadonly()**, and derive totals or counts with **computed()** signals. For huge enterprise state, use NgRx SignalStore. We synced cart counts across headers and sidebars this way with zero subscriptions.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Injectable service** — singleton class distributing state across independent components
@@ -1007,7 +1021,7 @@ When an injected signal updates, Angular marks only the components whose templat
 **untracked()** means reading a signal's value without registering it as a reactive dependency in the current context.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Reading a signal inside a **reactive context**—the active execution scope of an effect or computed—automatically registers it as a dependency. The **untracked()** function reads a signal's current value while excluding it from dependency tracking. This ensures mutations to that signal will not trigger subsequent re-runs of the context, preventing a **circular dependency**—a recursive trigger cascade that crashes applications. In my project, untracked allowed logging current user IDs inside an effect without re-running whenever user profile preferences updated.
+Whenever you read a signal inside a **reactive context** like `effect()` or `computed()`, Angular automatically tracks it as a dependency and re-runs whenever that signal changes. Wrapping a read in **untracked()** grabs the current value *without* subscribing to future changes. That prevents an infinite **circular dependency** loop when logging or saving state. We used `untracked()` inside effects to read the current user ID without re-triggering on profile edits.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **untracked()** — reads signal values without establishing reactive dependency edges
@@ -1104,7 +1118,7 @@ The compiler extracts inner components of @defer blocks into separate dynamic ch
 **ErrorHandler** means an injectable class that intercepts all unhandled application exceptions for centralized logging and reporting.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular routes uncaught exceptions through a built-in **ErrorHandler**—an injectable service whose default behavior prints errors to the console. To build enterprise error monitoring, developers extend this class and override the **handleError()** method to parse stack traces, extract user context, and execute **centralized logging**—forwarding diagnostics to platforms like Sentry or Datadog. Register it in app.config using provideErrorHandler. In my project, our custom error handler caught unhandled promise rejections and alerted on-call engineers automatically.
+By default, Angular catches unhandled errors with its built-in **ErrorHandler** and simply prints them to the browser console. To log production crashes centrally, extend `ErrorHandler` and override **handleError()**, then register it in `app.config`. Inside `handleError()`, grab the stack trace and user info and send them via **centralized logging** to Sentry or Datadog. This alerted our on-call engineers immediately whenever client-side promises failed.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ErrorHandler** — base class intercepting uncaught exceptions across applications
@@ -1153,7 +1167,7 @@ Zone.js catches errors originating in microtasks or DOM events, routing them thr
 **Renderer2** means a platform-independent DOM abstraction preventing direct nativeElement access and security vulnerabilities.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Directly accessing DOM nodes via **ElementRef** couples applications to browser engines, bypassing Angular sanitization and crashing during **Server-Side Rendering (SSR)**—where native DOM objects do not exist. Conversely, **Renderer2** provides a platform-independent abstraction layer that safely executes operations like setStyle and addClass across browsers, Web Workers, and server environments. Modern Angular prefers host property bindings over imperative manipulation. In my project, replacing direct nativeElement modifications with Renderer2 resolved hydration crashes during our SSR migration.
+Touching the DOM directly with **ElementRef** (`nativeElement`) skips Angular's security sanitization and crashes during **Server-Side Rendering (SSR)**, where browser `document` objects don't exist. **Renderer2** is a safe wrapper providing methods like `setStyle` and `addClass` that work across browsers, Web Workers, and SSR servers. Modern Angular prefers clean `host` bindings over imperative DOM edits. Replacing `nativeElement` with `Renderer2` fixed our SSR crashes.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Renderer2** — service providing safe platform-independent DOM manipulation methods
@@ -1200,7 +1214,7 @@ On the server, Angular swaps the browser renderer with a DOM emulation engine, s
 **Built-in sanitization** means Angular automatically escapes untrusted HTML bindings to block Cross-Site Scripting attacks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular provides automatic **XSS protection**—a defense system treating all untrusted template values as malicious by default. The compiler inspects bindings within a specific **security context**—such as HTML, styles, or URLs—and automatically escapes dangerous elements like script tags. When applications must render trusted external markup, developers inject **DomSanitizer** and invoke bypassSecurityTrustHtml only after rigorous server-side validation. In my project, DomSanitizer safely rendered dynamic SVG icons from our design system without exposing user inputs to script injection.
+Angular gives automatic **XSS protection** by treating all dynamic template text as untrusted. Depending on the **security context**—HTML, styles, or URLs—the compiler strips or escapes dangerous `<script>` tags automatically. When you genuinely need to render trusted SVG icons or HTML, inject **DomSanitizer** and call `bypassSecurityTrustHtml()`—only after validating the markup on the server first. This kept our dynamic icons safe from script injection.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **DomSanitizer** — service bypassing sanitization for verified safe content
@@ -1246,7 +1260,7 @@ Angular's compiler maps bindings to contexts (HTML, STYLE, SCRIPT, URL, RESOURCE
 **Non-destructive hydration** means attaching event listeners to server-rendered DOM nodes without destroying and recreating them.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Legacy SSR downloaded server-rendered HTML and immediately destroyed all DOM nodes to re-render client components, causing severe **DOM flickering** and loss of form inputs. Modern Angular introduces **non-destructive hydration**—a process where the client traverses existing DOM structures, matches nodes to components, and attaches event listeners in place. It is enabled using **provideClientHydration()** in app.config. In my project, enabling non-destructive hydration improved our Largest Contentful Paint metric by forty percent and eliminated page flicker completely.
+Old Angular SSR threw away the server-rendered HTML and rebuilt the entire page from scratch in the browser, causing ugly **DOM flickering** and wiping out typed form text. Modern Angular uses **non-destructive hydration**, enabled via **provideClientHydration()**. Instead of rebuilding the page, Angular walks the existing server HTML and attaches click and event listeners right in place. This eliminated flicker and boosted Largest Contentful Paint by 40%.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Non-destructive hydration** — attaches listeners to existing server-rendered DOM
@@ -1293,7 +1307,7 @@ The server annotates DOM nodes with hydration IDs. On the client, Angular reconc
 **take(1)** means emitting the first item and completing, whereas first() and single() enforce strict count errors.
 
 **🗣️ Spoken answer (30–45 seconds)**
-These three operators take items from observable streams with distinct error policies. The **take(1)** operator emits the first value and completes immediately; if the stream completes empty, it completes cleanly without errors. The **first()** operator emits the first item matching a predicate, but throws an EmptyError if the stream completes without emitting. The **single()** operator asserts that exactly one item matches; if zero or multiple items emit, it throws. In my project, take(1) safely fetched single-shot authorization configuration snapshots.
+These three operators stop after taking items, but handle edge cases differently. **take(1)** emits the first value and completes cleanly—even if the stream ends empty without emitting. **first()** emits the first matching item, yet throws an `EmptyError` if nothing ever arrives. **single()** enforces strictly *one* item, throwing an error if zero or two items emit. Use `take(1)` for safe one-time reads.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **take(1)** — emits first value and completes without empty error
@@ -1341,7 +1355,7 @@ take(1) decrements an internal counter and unsubscribes from the source observab
 **Host property** means component decorator metadata configuring host element bindings without legacy decorator boilerplate.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Components and directives often manipulate their enclosing host DOM node. The legacy approach used the **@HostBinding** decorator to bind attributes to class properties and the **@HostListener** decorator to attach event handlers to methods. Modern Angular recommends declaring bindings inside the decorator **host property**—a metadata object centralizing class, style, and event bindings in one place. This improves compiler optimizations and code clarity. In my project, migrating to the host property simplified our tooltip directives and removed unnecessary class field overhead.
+Components often need to set CSS classes or listen for clicks on their outer wrapper element. Older Angular used **@HostBinding** and **@HostListener** decorators on class fields and methods. Modern Angular recommends putting them inside the `@Component` **host property** object instead (`host: { '[class.active]': 'isActive()', '(click)': 'onTap()' }`). This removes decorator boilerplate, runs faster, and keeps our directives cleaner.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **host property** — decorator metadata object defining host bindings and listeners
@@ -1392,7 +1406,7 @@ The compiler parses the host metadata object into instruction nodes, applying up
 **Input transforms** means built-in coercion functions parsing raw HTML attribute strings into booleans or numbers automatically.
 
 **🗣️ Spoken answer (30–45 seconds)**
-When consumers pass unbracketed attributes like disabled in HTML templates, browsers provide them as empty strings. Historically, developers wrote verbose getters and setters for type coercion. Angular modernizes this with an **input transform**—a configuration function parsing incoming values before assigning them to inputs. Built-in helpers like **booleanAttribute** parse presence flags to booleans, while **numberAttribute** parses numeric strings cleanly. In my project, applying booleanAttribute transforms eliminated fifty lines of manual getter and setter boilerplate across our design system buttons.
+When someone writes `<app-btn disabled>` in HTML without brackets, the browser passes an empty string `""`, not a boolean `true`. Previously, developers wrote clunky getter/setter boilerplate to convert it. Now Angular gives you an **input transform** option (`transform: booleanAttribute` or **numberAttribute**). **booleanAttribute** converts HTML presence flags into real booleans automatically, deleting dozens of lines of manual parsing boilerplate across our button components.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **booleanAttribute** — coerces attribute presence or string values to booleans
@@ -1440,7 +1454,7 @@ Transforms execute during property binding evaluation, converting raw attribute 
 **shareReplay(1)** means multicasting and caching streams, but without refCount true it retains subscriptions forever, leaking memory.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **shareReplay(1)** operator multicasts an observable and caches its most recent emission for late subscribers. However, calling shareReplay without configuring **refCount: true** causes **subscription retention**—keeping the upstream subscription open indefinitely even after all consumer components destroy. This retains HTTP connections and services in memory permanently. Adding refCount: true ensures the source unsubscribes when the subscriber count hits zero and resubscribes on demand. In my project, adding refCount fixed silent memory leaks in our user navigation stream.
+**shareReplay(1)** shares one HTTP call across multiple subscribers and caches the latest result for latecomers. However, without **refCount: true**, it causes **subscription retention**—keeping the upstream stream alive in memory forever even after every component closes! Adding `refCount: true` tells RxJS to unsubscribe from the source as soon as the subscriber count drops to zero, fixing silent memory leaks cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **shareReplay(1)** — multicasts and caches latest emissions for late subscribers
