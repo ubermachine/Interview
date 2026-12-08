@@ -1594,6 +1594,8 @@
       flex-direction: column;
       gap: 16px;
       min-height: 320px;
+      min-width: 0;
+      max-width: 100%;
     }
     .flash-question-title {
       font-size: clamp(20px, 2.3vw, 26px);
@@ -1745,6 +1747,8 @@
       border-radius: 10px;
       background: var(--bg-color);
       padding: 10px 14px;
+      min-width: 0;
+      max-width: 100%;
     }
     .flash-extra-details summary {
       cursor: pointer;
@@ -1758,6 +1762,8 @@
       display: flex;
       flex-direction: column;
       gap: 12px;
+      min-width: 0;
+      max-width: 100%;
     }
 
     /* Transport & SRS Footer */
@@ -1854,6 +1860,102 @@
       font-size: 10.5px;
       color: var(--text-heading);
     }
+
+    .sidebar-backdrop {
+      display: none;
+    }
+
+    @media (max-width: 900px) {
+      #sidebar {
+        position: fixed;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: min(320px, 86vw);
+        min-width: 0;
+        z-index: 95;
+        box-shadow: 8px 0 32px rgba(0, 0, 0, 0.45);
+        transform: translateX(0);
+        transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      body.sidebar-collapsed #sidebar {
+        margin-left: 0;
+        transform: translateX(-105%);
+      }
+      body:not(.sidebar-collapsed) .sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.55);
+        z-index: 90;
+        backdrop-filter: blur(2px);
+      }
+    }
+
+    @media (max-width: 640px) {
+      #content-pane {
+        padding: 0 10px 72px 10px;
+      }
+      .top-bar {
+        padding: 10px 0;
+        margin-bottom: 16px;
+        gap: 8px;
+      }
+      .mode-btn {
+        min-height: 34px;
+        padding: 6px 11px;
+        font-size: 12.5px;
+      }
+      #flashStudio {
+        padding: 8px 0 36px 0;
+        gap: 12px;
+      }
+      .flash-toolbar {
+        padding: 10px 12px;
+        gap: 10px;
+      }
+      .flash-card-header,
+      .flash-card-footer {
+        padding: 12px 14px;
+      }
+      .flash-card-body {
+        padding: 16px 14px;
+        min-height: 220px;
+        gap: 12px;
+      }
+      .flash-layer {
+        padding: 12px;
+      }
+      .flash-extra-details {
+        padding: 8px 10px;
+      }
+      .flash-transport {
+        width: 100%;
+      }
+      .btn-transport {
+        min-height: 40px;
+        padding: 8px 10px;
+        white-space: nowrap;
+      }
+      .btn-transport.play-main {
+        flex: 1;
+        min-width: 0;
+      }
+      .flash-srs-group {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        width: 100%;
+        gap: 6px;
+      }
+      .btn-srs {
+        min-width: 0;
+        min-height: 42px;
+        padding: 6px 4px;
+      }
+      .flash-shortcuts-keys {
+        display: none;
+      }
+    }
   </style>
   
   <!-- Marked.js & Mermaid.js -->
@@ -1862,6 +1964,8 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body>
+
+  <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="toggleSidebar()"></div>
 
   <!-- LEFT SIDEBAR -->
   <aside id="sidebar">
@@ -1898,7 +2002,7 @@
         <button class="filter-pill" data-filter="deep" onclick="setNavFilter('deep')">🟣 Deep</button>
         <button class="filter-pill" data-filter="revision" onclick="setNavFilter('revision')">🌟 Rev</button>
       </div>
-      <button class="btn-launch-flash" style="width: 100%; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="setAppMode('flash')">
+      <button class="btn-launch-flash" style="width: 100%; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="setAppMode('flash'); if (window.innerWidth <= 900 && !document.body.classList.contains('sidebar-collapsed')) toggleSidebar();">
         ⚡ Flash & Memory Mode (188 Basic Qs)
       </button>
     </div>
@@ -2059,7 +2163,7 @@
 
       <div class="flash-shortcuts-bar">
         <span id="flashSessionStats">0 reviewed this session</span>
-        <span>
+        <span class="flash-shortcuts-keys">
           <kbd>Space</kbd> Play/Pause · <kbd>Enter</kbd> Reveal · <kbd>H</kbd> Hook · <kbd>C</kbd> Cloze · <kbd>V</kbd> Voice · <kbd>←</kbd>/<kbd>→</kbd> Nav · <kbd>1-4</kbd> Rate
         </span>
       </div>
@@ -2204,6 +2308,9 @@
         `;
         li.onclick = () => {
           selectDoc(idx);
+          if (window.innerWidth <= 900 && !document.body.classList.contains('sidebar-collapsed')) {
+            toggleSidebar();
+          }
           if (document.body.classList.contains('flash-mode')) {
             if (doc.type === 'basic') {
               launchFlashForModule(doc.id);
@@ -3367,6 +3474,13 @@
       }
 
       bodyEl.innerHTML = html;
+      bodyEl.querySelectorAll('table').forEach((tbl) => {
+        if (tbl.parentElement && tbl.parentElement.classList.contains('table-container')) return;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'table-container';
+        tbl.parentNode.insertBefore(wrapper, tbl);
+        wrapper.appendChild(tbl);
+      });
       if (typeof hljs !== 'undefined') {
         bodyEl.querySelectorAll('pre code').forEach(block => {
           try { hljs.highlightElement(block); } catch (e) {}
@@ -3625,7 +3739,8 @@
         applyReadingWidth(savedWidth);
       }
 
-      if (localStorage.getItem('study_portal_sidebar_collapsed') === 'true') {
+      const savedSidebarPref = localStorage.getItem('study_portal_sidebar_collapsed');
+      if (savedSidebarPref === 'true' || (savedSidebarPref === null && typeof window !== 'undefined' && window.innerWidth <= 900)) {
         toggleSidebar();
       }
     } catch (e) {}
