@@ -2013,13 +2013,16 @@
             <button class="flash-chip-toggle" data-speed="rapid" onclick="applySpeedPreset('rapid')">⚡ 4s/8s</button>
             <button class="flash-chip-toggle active" data-speed="standard" onclick="applySpeedPreset('standard')">⏱ 8s/15s</button>
             <button class="flash-chip-toggle" data-speed="deep" onclick="applySpeedPreset('deep')">🐢 12s/25s</button>
+            <button class="flash-chip-toggle" data-speed="long" onclick="applySpeedPreset('long')" title="15s Question / 1 min Answer">🧘 15s/1m</button>
             <div class="flash-timer-inputs" title="Question and Answer flash durations in seconds">
               <span>Q</span>
-              <input id="inputQSec" type="number" min="2" max="60" value="8" onchange="updateCustomDurations()">
+              <input id="inputQSec" type="number" min="2" max="120" value="8" onchange="updateCustomDurations()">
               <span>s / A</span>
-              <input id="inputASec" type="number" min="3" max="90" value="15" onchange="updateCustomDurations()">
+              <input id="inputASec" type="number" min="3" max="300" value="15" onchange="updateCustomDurations()">
               <span>s</span>
             </div>
+            <button class="flash-chip-toggle" data-ans="15" onclick="setAnswerDuration(15)" title="Set Answer timer to 15 seconds">A: 15s</button>
+            <button class="flash-chip-toggle" data-ans="60" onclick="setAnswerDuration(60)" title="Set Answer timer to 1 minute (60s)">A: 1m</button>
             <button id="btnLoopDeck" class="flash-chip-toggle active" onclick="toggleLoopDeck()" title="Loop back to first card at end">🔁 Loop</button>
           </div>
         </div>
@@ -2779,8 +2782,8 @@
           if (typeof p.midHookCue === 'boolean') flashState.midHookCue = p.midHookCue;
           if (typeof p.voiceEnabled === 'boolean') flashState.voiceEnabled = p.voiceEnabled;
           if (typeof p.voiceRate === 'number') flashState.voiceRate = p.voiceRate;
-          if (typeof p.qSeconds === 'number') flashState.qSeconds = Math.max(2, Math.min(60, p.qSeconds));
-          if (typeof p.aSeconds === 'number') flashState.aSeconds = Math.max(3, Math.min(90, p.aSeconds));
+          if (typeof p.qSeconds === 'number') flashState.qSeconds = Math.max(2, Math.min(120, p.qSeconds));
+          if (typeof p.aSeconds === 'number') flashState.aSeconds = Math.max(3, Math.min(300, p.aSeconds));
           if (typeof p.loopDeck === 'boolean') flashState.loopDeck = p.loopDeck;
         }
       } catch (e) {}
@@ -2990,7 +2993,8 @@
       const presets = {
         rapid: [4, 8],
         standard: [8, 15],
-        deep: [12, 25]
+        deep: [12, 25],
+        long: [15, 60]
       };
       const pair = presets[preset];
       if (!pair) return;
@@ -3000,11 +3004,17 @@
       syncFlashControlButtons();
     }
 
+    function setAnswerDuration(sec) {
+      flashState.aSeconds = Math.max(3, Math.min(300, parseInt(sec, 10) || 15));
+      saveFlashPrefs();
+      syncFlashControlButtons();
+    }
+
     function updateCustomDurations() {
       const qEl = document.getElementById('inputQSec');
       const aEl = document.getElementById('inputASec');
-      if (qEl) flashState.qSeconds = Math.max(2, Math.min(60, parseInt(qEl.value, 10) || 8));
-      if (aEl) flashState.aSeconds = Math.max(3, Math.min(90, parseInt(aEl.value, 10) || 15));
+      if (qEl) flashState.qSeconds = Math.max(2, Math.min(120, parseInt(qEl.value, 10) || 8));
+      if (aEl) flashState.aSeconds = Math.max(3, Math.min(300, parseInt(aEl.value, 10) || 15));
       saveFlashPrefs();
       syncFlashControlButtons();
     }
@@ -3041,8 +3051,14 @@
         const match =
           (sp === 'rapid' && flashState.qSeconds === 4 && flashState.aSeconds === 8) ||
           (sp === 'standard' && flashState.qSeconds === 8 && flashState.aSeconds === 15) ||
-          (sp === 'deep' && flashState.qSeconds === 12 && flashState.aSeconds === 25);
+          (sp === 'deep' && flashState.qSeconds === 12 && flashState.aSeconds === 25) ||
+          (sp === 'long' && flashState.qSeconds === 15 && flashState.aSeconds === 60);
         btn.classList.toggle('active', match);
+      });
+
+      document.querySelectorAll('[data-ans]').forEach(btn => {
+        const sec = parseInt(btn.getAttribute('data-ans'), 10);
+        btn.classList.toggle('active', flashState.aSeconds === sec);
       });
 
       const playBtn = document.getElementById('btnPlayPause');
