@@ -429,20 +429,22 @@
       -webkit-backdrop-filter: blur(10px);
       z-index: 25;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      padding: 14px 0;
-      margin-bottom: 30px;
+      padding: 12px 0;
+      margin-bottom: 24px;
       border-bottom: 1px solid var(--border-color);
-      gap: 16px;
+      gap: 10px 14px;
     }
 
     .top-bar-left {
       display: flex;
       align-items: center;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 10px;
       min-width: 0;
-      flex-shrink: 0;
+      flex-shrink: 1;
     }
 
     .btn-tool {
@@ -556,8 +558,9 @@
     .top-bar-actions {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
-      flex-shrink: 0;
+      flex-shrink: 1;
     }
 
     /* Font size control group */
@@ -602,7 +605,8 @@
     .content-container {
       width: 100%;
       display: flex;
-      justify-content: center;
+      flex-direction: column;
+      align-items: center;
     }
 
     .markdown-body {
@@ -1229,9 +1233,10 @@
 
     /* Responsive */
     @media (max-width: 900px) {
+      #content-pane { padding: 0 16px 80px 16px; }
       .top-bar-center { display: none; }
       .btn-tool .btn-text { display: none; }
-      .doc-badge { max-width: 200px; }
+      .doc-badge { max-width: 140px; }
     }
   
     /* Filter Pills Navigation */
@@ -1882,6 +1887,9 @@
         <button class="filter-pill" data-filter="deep" onclick="setNavFilter('deep')">🟣 Deep</button>
         <button class="filter-pill" data-filter="revision" onclick="setNavFilter('revision')">🌟 Rev</button>
       </div>
+      <button class="btn-launch-flash" style="width: 100%; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="setAppMode('flash')">
+        ⚡ Flash & Memory Mode (188 Basic Qs)
+      </button>
     </div>
     
     <ul class="nav-list" id="navList">
@@ -1902,6 +1910,10 @@
           </svg>
           <span id="toggleSidebarText" class="btn-text">Menu</span>
         </button>
+        <div class="mode-switch" id="modeSwitchGroup" role="tablist" aria-label="Study Mode">
+          <button class="mode-btn active" data-mode="read" onclick="setAppMode('read')" title="Full reading view">📖 Read</button>
+          <button class="mode-btn" data-mode="flash" onclick="setAppMode('flash')" title="Basic Modules Autoplay & Memory Trainer">⚡ Flash</button>
+        </div>
         <div class="doc-badge" id="currentDocLabel">
           <span class="doc-icon">🚀</span>
           <span class="doc-title-text">Module 08</span>
@@ -1920,11 +1932,6 @@
       </div>
 
       <div class="top-bar-actions">
-        <div class="mode-switch" id="modeSwitchGroup" role="tablist" aria-label="Study Mode">
-          <button class="mode-btn active" data-mode="read" onclick="setAppMode('read')" title="Full reading view">📖 Read</button>
-          <button class="mode-btn" data-mode="flash" onclick="setAppMode('flash')" title="Basic Modules Autoplay & Memory Trainer">⚡ Flash</button>
-        </div>
-
         <button class="btn-tool btn-toc" onclick="openToc()" title="Table of Contents (Alt+T)">
           <span class="icon">📑</span>
           <span id="tocCount" class="btn-text">Contents</span>
