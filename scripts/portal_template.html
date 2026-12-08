@@ -1264,6 +1264,580 @@
       border-color: var(--accent-color);
       color: var(--accent-color);
     }
+
+    /* =========================================================
+       MODE SWITCH & FLASH / MEMORY STUDIO
+       ========================================================= */
+    .mode-switch {
+      display: inline-flex;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .mode-btn:hover {
+      color: var(--text-heading);
+    }
+    .mode-btn.active {
+      background: var(--accent-color);
+      color: #0b0f19;
+      box-shadow: 0 2px 8px var(--accent-glow);
+    }
+
+    .basic-flash-banner {
+      max-width: 880px;
+      margin: 0 auto 24px auto;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--card-bg), var(--section-bg));
+      border: 1px solid var(--accent-color);
+      box-shadow: 0 4px 18px var(--accent-glow);
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .basic-flash-banner.visible {
+      display: flex;
+    }
+    .basic-banner-text {
+      font-size: 13.5px;
+      color: var(--text-color);
+      line-height: 1.45;
+    }
+    .basic-banner-text strong {
+      color: var(--text-heading);
+    }
+    .btn-launch-flash {
+      background: var(--accent-color);
+      color: #0b0f19;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-launch-flash:hover {
+      transform: translateY(-1px);
+      opacity: 0.94;
+    }
+
+    /* Hide Read Mode when Flash Mode is active */
+    body.flash-mode .content-container,
+    body.flash-mode #backToTopBtn,
+    body.flash-mode .top-bar-center,
+    body.flash-mode .btn-toc,
+    body.flash-mode #widthBtn,
+    body.flash-mode .btn-print {
+      display: none !important;
+    }
+
+    #flashStudio {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 24px 48px 24px;
+      max-width: 1020px;
+      margin: 0 auto;
+      width: 100%;
+      gap: 16px;
+    }
+    body.flash-mode #flashStudio {
+      display: flex;
+    }
+
+    .flash-toolbar {
+      width: 100%;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .flash-module-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .flash-mod-chip {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 9999px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-color);
+      color: var(--text-muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      font-family: var(--font-sans);
+    }
+    .flash-mod-chip:hover {
+      border-color: var(--accent-color);
+      color: var(--text-heading);
+    }
+    .flash-mod-chip.active {
+      background: var(--accent-glow);
+      border-color: var(--accent-color);
+      color: var(--accent-color);
+    }
+    .flash-mod-stat {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      opacity: 0.85;
+    }
+
+    .flash-settings-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      justify-content: space-between;
+      border-top: 1px solid var(--border-color);
+      padding-top: 10px;
+    }
+    .flash-setting-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .flash-select {
+      background: var(--bg-color);
+      border: 1px solid var(--border-color);
+      color: var(--text-heading);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      outline: none;
+    }
+    .flash-chip-toggle {
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-color);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .flash-chip-toggle:hover {
+      border-color: var(--border-subtle);
+      color: var(--text-heading);
+    }
+    .flash-chip-toggle.active {
+      background: var(--accent-glow);
+      border-color: var(--accent-color);
+      color: var(--accent-color);
+    }
+    .flash-chip-toggle:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .flash-timer-inputs {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-color);
+      border: 1px solid var(--border-color);
+      border-radius: 7px;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .flash-timer-inputs input[type="number"] {
+      width: 44px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      color: var(--text-heading);
+      border-radius: 4px;
+      padding: 2px 4px;
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      text-align: center;
+    }
+
+    /* Main Flash Card Stage */
+    .flash-card {
+      width: 100%;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+      display: flex;
+      flex-direction: column;
+    }
+    .flash-timer-track {
+      width: 100%;
+      height: 5px;
+      background: var(--border-color);
+      position: relative;
+    }
+    .flash-timer-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent-color);
+      transition: width 0.1s linear, background-color 0.25s ease;
+    }
+    .flash-timer-fill.phase-hook { background: #f59e0b; }
+    .flash-timer-fill.phase-answer { background: #22c55e; }
+
+    .flash-card-header {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--section-bg);
+    }
+    .flash-card-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .flash-phase-pill {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-color);
+      color: var(--text-muted);
+    }
+    .flash-phase-pill.playing-q {
+      border-color: var(--accent-color);
+      color: var(--accent-color);
+      background: var(--accent-glow);
+    }
+    .flash-phase-pill.playing-a {
+      border-color: #22c55e;
+      color: #4ade80;
+      background: rgba(34, 197, 94, 0.12);
+    }
+    .flash-mastery-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--bg-color);
+      border: 1px solid var(--border-color);
+      color: var(--text-muted);
+    }
+    .flash-mastery-badge.mastered {
+      border-color: #22c55e;
+      color: #4ade80;
+    }
+    .flash-mastery-badge.learning {
+      border-color: #f59e0b;
+      color: #fbbf24;
+    }
+
+    .flash-card-body {
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-height: 320px;
+    }
+    .flash-question-title {
+      font-size: clamp(20px, 2.3vw, 26px);
+      font-weight: 800;
+      line-height: 1.32;
+      color: var(--text-heading);
+      letter-spacing: -0.015em;
+    }
+    .flash-feynman-hint {
+      padding: 14px 16px;
+      border-radius: 10px;
+      border: 1px dashed var(--border-subtle);
+      background: var(--bg-color);
+      color: var(--text-muted);
+      font-size: 13.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .flash-stage-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn-flash-stage {
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-color);
+      color: var(--text-heading);
+      font-size: 12.5px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-flash-stage:hover {
+      border-color: var(--accent-color);
+      color: var(--accent-color);
+    }
+    .btn-flash-stage.primary {
+      background: var(--accent-color);
+      color: #0b0f19;
+      border-color: var(--accent-color);
+      font-weight: 700;
+    }
+
+    .flash-layer {
+      border-radius: 10px;
+      padding: 14px 18px;
+      animation: flashFadeIn 0.2s ease;
+      line-height: 1.65;
+    }
+    @keyframes flashFadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .flash-layer-label {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .flash-layer-hook {
+      background: var(--callout-model-bg);
+      border-left: 4px solid var(--callout-model-border);
+    }
+    .flash-layer-hook .flash-layer-label { color: var(--callout-model-text); }
+
+    .flash-layer-oneline {
+      background: var(--callout-ans-bg);
+      border-left: 4px solid var(--callout-ans-border);
+    }
+    .flash-layer-oneline .flash-layer-label { color: var(--callout-ans-text); }
+
+    .flash-layer-spoken {
+      background: var(--callout-fix-bg);
+      border-left: 4px solid var(--callout-fix-border);
+    }
+    .flash-layer-spoken .flash-layer-label { color: var(--callout-fix-text); }
+
+    .flash-layer-terms {
+      background: var(--callout-rubric-bg);
+      border-left: 4px solid var(--callout-rubric-border);
+    }
+    .flash-layer-terms .flash-layer-label { color: var(--callout-rubric-text); }
+
+    .flash-terms-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .flash-term-row {
+      font-size: 13.5px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .flash-term-pill {
+      font-weight: 700;
+      color: var(--text-heading);
+      background: var(--bg-color);
+      border: 1px solid var(--border-color);
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 12.5px;
+    }
+    .flash-term-pill.star {
+      border-color: var(--callout-model-border);
+      color: var(--callout-model-text);
+    }
+
+    /* Cloze Blanks */
+    .cloze-blank {
+      display: inline-block;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px dashed #f59e0b;
+      color: #fbbf24;
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      font-weight: 700;
+      padding: 1px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      margin: 0 2px;
+      transition: all 0.15s ease;
+    }
+    .cloze-blank:hover {
+      background: rgba(245, 158, 11, 0.28);
+    }
+    .cloze-blank.revealed {
+      background: rgba(34, 197, 94, 0.16);
+      border: 1px solid #22c55e;
+      color: var(--text-heading);
+      font-family: var(--font-sans);
+    }
+
+    .flash-extra-details {
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      background: var(--bg-color);
+      padding: 10px 14px;
+    }
+    .flash-extra-details summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent-color);
+      user-select: none;
+    }
+    .flash-extra-content {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Transport & SRS Footer */
+    .flash-card-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border-color);
+      background: var(--section-bg);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .flash-transport {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-transport {
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--card-bg);
+      color: var(--text-heading);
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-transport:hover {
+      border-color: var(--accent-color);
+      color: var(--accent-color);
+    }
+    .btn-transport.play-main {
+      background: var(--accent-color);
+      border-color: var(--accent-color);
+      color: #0b0f19;
+      min-width: 145px;
+    }
+
+    .flash-srs-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .btn-srs {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--card-bg);
+      color: var(--text-heading);
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      line-height: 1.2;
+      min-width: 66px;
+      transition: transform 0.12s ease, border-color 0.15s ease;
+    }
+    .btn-srs:hover { transform: translateY(-1px); }
+    .btn-srs span.srs-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .btn-srs.again:hover { border-color: #f43f5e; color: #fb7185; }
+    .btn-srs.hard:hover { border-color: #f59e0b; color: #fbbf24; }
+    .btn-srs.good:hover { border-color: #38bdf8; color: #38bdf8; }
+    .btn-srs.easy:hover { border-color: #22c55e; color: #4ade80; }
+
+    .flash-shortcuts-bar {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      padding: 0 4px;
+    }
+    .flash-shortcuts-bar kbd {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-heading);
+    }
   </style>
   
   <!-- Marked.js & Mermaid.js -->
@@ -1346,6 +1920,11 @@
       </div>
 
       <div class="top-bar-actions">
+        <div class="mode-switch" id="modeSwitchGroup" role="tablist" aria-label="Study Mode">
+          <button class="mode-btn active" data-mode="read" onclick="setAppMode('read')" title="Full reading view">📖 Read</button>
+          <button class="mode-btn" data-mode="flash" onclick="setAppMode('flash')" title="Basic Modules Autoplay & Memory Trainer">⚡ Flash</button>
+        </div>
+
         <button class="btn-tool btn-toc" onclick="openToc()" title="Table of Contents (Alt+T)">
           <span class="icon">📑</span>
           <span id="tocCount" class="btn-text">Contents</span>
@@ -1378,10 +1957,92 @@
     </header>
 
     <div class="content-container">
+      <div id="basicFlashBanner" class="basic-flash-banner">
+        <div class="basic-banner-text">
+          <strong>⚡ Flash & Memory Mode Ready:</strong> <span id="basicBannerInfo">Drill this module's Q&A cards one-by-one with timed autoplay, Cloze blanks & spaced repetition.</span>
+        </div>
+        <button class="btn-launch-flash" onclick="launchFlashForCurrentDoc()">▶ Start Flash Autoplay</button>
+      </div>
       <article class="markdown-body width-standard" id="articleBody">
         <!-- Rendered markdown content lands here -->
       </article>
     </div>
+
+    <!-- FLASH & MEMORY STUDIO (Basic Modules) -->
+    <section id="flashStudio" aria-label="Basic Modules Flash and Memory Trainer">
+      <div class="flash-toolbar">
+        <div class="flash-module-bar" id="flashModuleBar"></div>
+        <div class="flash-settings-row">
+          <div class="flash-setting-group">
+            <select id="flashQueueMode" class="flash-select" onchange="setFlashQueueMode(this.value)" title="Card order">
+              <option value="due">🧠 Due & Weak First</option>
+              <option value="seq">📋 Sequential Order</option>
+              <option value="shuffle">🔀 Interleaved Shuffle</option>
+            </select>
+            <button id="btnWeakOnly" class="flash-chip-toggle" onclick="toggleWeakOnly()" title="Focus only on unseen, due, or hard cards">🎯 Weak/Due Only</button>
+            <button id="btnCloze" class="flash-chip-toggle" onclick="toggleCloze()" title="Hide ⭐ interview terms inside answers (C)">🧩 Cloze Blanks</button>
+            <button id="btnMidHook" class="flash-chip-toggle active" onclick="toggleMidHookCue()" title="Flash Memory Hook halfway through Question timer">🧠 Mid-Hook Cue</button>
+            <button id="btnVoice" class="flash-chip-toggle" onclick="toggleVoice()" title="Speak Question and Spoken Answer aloud (V)">🔊 Voice</button>
+            <select id="flashVoiceRate" class="flash-select" onchange="setVoiceRate(this.value)" title="Speech speed">
+              <option value="0.95">0.95x</option>
+              <option value="1.1" selected>1.1x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.4">1.4x</option>
+            </select>
+          </div>
+
+          <div class="flash-setting-group">
+            <button class="flash-chip-toggle" data-speed="rapid" onclick="applySpeedPreset('rapid')">⚡ 4s/8s</button>
+            <button class="flash-chip-toggle active" data-speed="standard" onclick="applySpeedPreset('standard')">⏱ 8s/15s</button>
+            <button class="flash-chip-toggle" data-speed="deep" onclick="applySpeedPreset('deep')">🐢 12s/25s</button>
+            <div class="flash-timer-inputs" title="Question and Answer flash durations in seconds">
+              <span>Q</span>
+              <input id="inputQSec" type="number" min="2" max="60" value="8" onchange="updateCustomDurations()">
+              <span>s / A</span>
+              <input id="inputASec" type="number" min="3" max="90" value="15" onchange="updateCustomDurations()">
+              <span>s</span>
+            </div>
+            <button id="btnLoopDeck" class="flash-chip-toggle active" onclick="toggleLoopDeck()" title="Loop back to first card at end">🔁 Loop</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flash-card" id="flashCardStage">
+        <div class="flash-timer-track">
+          <div class="flash-timer-fill" id="flashTimerBar"></div>
+        </div>
+        <div class="flash-card-header">
+          <div class="flash-card-meta" id="flashCardMeta"></div>
+          <div class="flash-card-meta">
+            <span id="flashPhasePill" class="flash-phase-pill">⏸ PAUSED</span>
+            <button class="btn-tool" onclick="openCurrentCardInReader()" title="Jump to this question in full Reading View">📖 Open in Reader</button>
+          </div>
+        </div>
+
+        <div class="flash-card-body" id="flashCardBody"></div>
+
+        <div class="flash-card-footer">
+          <div class="flash-transport">
+            <button class="btn-transport" onclick="prevCard()" title="Previous card (←)">⏮ Prev</button>
+            <button class="btn-transport play-main" id="btnPlayPause" onclick="toggleAutoplay()" title="Start or pause timed autoplay (Space)">▶ Start Autoplay</button>
+            <button class="btn-transport" onclick="nextCard(false)" title="Next card (→)">Next ⏭</button>
+          </div>
+          <div class="flash-srs-group" id="flashSrsGroup">
+            <button class="btn-srs again" onclick="rateCard(1)" title="Re-queue soon in this session (1)">1: Again<span class="srs-sub" id="srsSub1">&lt;1m</span></button>
+            <button class="btn-srs hard" onclick="rateCard(2)" title="Shorter review interval (2)">2: Hard<span class="srs-sub" id="srsSub2">1d</span></button>
+            <button class="btn-srs good" onclick="rateCard(3)" title="Standard spaced interval (3)">3: Good<span class="srs-sub" id="srsSub3">1d</span></button>
+            <button class="btn-srs easy" onclick="rateCard(4)" title="Longer interval (4)">4: Easy<span class="srs-sub" id="srsSub4">4d</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flash-shortcuts-bar">
+        <span id="flashSessionStats">0 reviewed this session</span>
+        <span>
+          <kbd>Space</kbd> Play/Pause · <kbd>Enter</kbd> Reveal · <kbd>H</kbd> Hook · <kbd>C</kbd> Cloze · <kbd>V</kbd> Voice · <kbd>←</kbd>/<kbd>→</kbd> Nav · <kbd>1-4</kbd> Rate
+        </span>
+      </div>
+    </section>
 
     <!-- Floating Back to Top button -->
     <button id="backToTopBtn" onclick="scrollToTop()" title="Back to top">
@@ -1422,6 +2083,9 @@
   <!-- Embedded Data Block (Immune to HTML parser script breakage) -->
   <script id="docsData" type="application/json">
 <!-- DOCS_DATA_PLACEHOLDER -->
+</script>
+  <script id="flashCardsData" type="application/json">
+<!-- FLASH_CARDS_PLACEHOLDER -->
 </script>
 
   <script>
@@ -1504,6 +2168,7 @@
 
         const li = document.createElement('li');
         li.className = 'nav-item' + (idx === currentDocIndex ? ' active' : '') + ' nav-type-' + (doc.type || 'basic');
+        li.setAttribute('data-doc-idx', String(idx));
         
         const cleanTitle = doc.title.replace(/^\d+\.\s*/, '');
 
@@ -1516,7 +2181,16 @@
             <div class="nav-item-title">${cleanTitle}</div>
           </div>
         `;
-        li.onclick = () => selectDoc(idx);
+        li.onclick = () => {
+          selectDoc(idx);
+          if (document.body.classList.contains('flash-mode')) {
+            if (doc.type === 'basic') {
+              launchFlashForModule(doc.id);
+            } else {
+              setAppMode('read');
+            }
+          }
+        };
         navList.appendChild(li);
       });
 
@@ -1530,11 +2204,24 @@
       if (!docs || idx < 0 || idx >= docs.length) return;
       currentDocIndex = idx;
       
-      document.querySelectorAll('.nav-item').forEach((el, i) => {
-        el.classList.toggle('active', i === idx);
+      document.querySelectorAll('.nav-item').forEach((el) => {
+        el.classList.toggle('active', Number(el.getAttribute('data-doc-idx')) === idx);
       });
 
       const doc = docs[idx];
+      const banner = document.getElementById('basicFlashBanner');
+      const bannerInfo = document.getElementById('basicBannerInfo');
+      if (banner) {
+        if (doc.type === 'basic' && Array.isArray(flashCards)) {
+          const modCount = flashCards.filter(c => c.moduleId === doc.id).length;
+          if (bannerInfo) {
+            bannerInfo.textContent = `${modCount} Q&A cards in ${doc.title} — drill one-by-one with timed autoplay, Cloze blanks & spaced repetition.`;
+          }
+          banner.classList.add('visible');
+        } else {
+          banner.classList.remove('visible');
+        }
+      }
       if (currentDocLabel) {
         currentDocLabel.innerHTML = `<span class="doc-icon">${doc.icon}</span> <span class="doc-title-text">${doc.filename}</span>`;
       }
@@ -1954,20 +2641,926 @@
 
     // Keyboard Shortcuts
     document.addEventListener('keydown', (e) => {
+      const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+
       // Ctrl+B / Cmd+B: Toggle Sidebar
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleSidebar();
+        return;
       }
       // Alt+T: Toggle Table of Contents
       if (e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         if (tocDrawer && tocDrawer.classList.contains('open')) closeToc();
         else openToc();
+        return;
       }
-      // Esc: Close TOC
+      // Esc: Close TOC or pause Flash autoplay
       if (e.key === 'Escape') {
         closeToc();
+        if (document.body.classList.contains('flash-mode') && flashState.playing) {
+          stopAutoplay();
+        }
+        return;
+      }
+
+      if (!document.body.classList.contains('flash-mode') || isTyping) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        toggleAutoplay();
+      } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        stepStageOrReveal();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        nextCard(false);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        prevCard();
+      } else if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        peekHook();
+      } else if (e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        toggleCloze();
+      } else if (e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        toggleVoice();
+      } else if (['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        rateCard(parseInt(e.key, 10));
+      }
+    });
+
+    // =========================================================
+    // BASIC MODULES FLASH & MEMORY ENGINE
+    // =========================================================
+    const FLASH_SRS_KEY = 'study_portal_flash_srs_v1';
+    const FLASH_PREFS_KEY = 'study_portal_flash_prefs_v1';
+    const BASIC_MODULE_SHORT_LABELS = {
+      '01_DotNet_Core_Basic_Interview': '01 .NET Core',
+      '02_SQL_Server_Basic_Interview': '02 SQL Server',
+      '03_Angular_Signals_Basic_Interview': '03 Angular',
+      '04_Microservices_Basic_Interview': '04 Microservices',
+      '05_Concurrency_Locks_Basic_Interview': '05 Concurrency',
+      '06_Security_DevOps_Basic_Interview': '06 Security',
+      '07_Real_Forum_Questions_Basic_Interview': '07 Forum Qs'
+    };
+
+    let flashCards = [];
+    try {
+      const fcEl = document.getElementById('flashCardsData');
+      if (fcEl && fcEl.textContent.trim() && !fcEl.textContent.includes('FLASH_CARDS_PLACEHOLDER')) {
+        flashCards = JSON.parse(fcEl.textContent);
+      }
+    } catch (e) {
+      console.error('Failed to parse flashCardsData:', e);
+    }
+
+    const flashState = {
+      mode: 'read',
+      activeModule: 'all',
+      queueMode: 'due',
+      weakOnly: false,
+      clozeEnabled: false,
+      midHookCue: true,
+      voiceEnabled: false,
+      voiceRate: 1.1,
+      qSeconds: 8,
+      aSeconds: 15,
+      loopDeck: true,
+      queue: [],
+      cursor: 0,
+      stage: 0, // 0=Question, 1=+Hook, 2=+OneLine, 3=+Spoken&Terms
+      revealedCloze: new Set(),
+      revealedTerms: new Set(),
+      playing: false,
+      phase: 'question', // 'question' | 'answer'
+      elapsedMs: 0,
+      timerId: null,
+      ttsSpeaking: false,
+      spokenPhaseDoneForCursor: null,
+      reviewedCount: 0,
+      srsMap: {}
+    };
+
+    function loadFlashState() {
+      try {
+        const rawSrs = localStorage.getItem(FLASH_SRS_KEY);
+        if (rawSrs) flashState.srsMap = JSON.parse(rawSrs) || {};
+        const rawPrefs = localStorage.getItem(FLASH_PREFS_KEY);
+        if (rawPrefs) {
+          const p = JSON.parse(rawPrefs);
+          if (typeof p.activeModule === 'string') flashState.activeModule = p.activeModule;
+          if (['due', 'seq', 'shuffle'].includes(p.queueMode)) flashState.queueMode = p.queueMode;
+          if (typeof p.weakOnly === 'boolean') flashState.weakOnly = p.weakOnly;
+          if (typeof p.clozeEnabled === 'boolean') flashState.clozeEnabled = p.clozeEnabled;
+          if (typeof p.midHookCue === 'boolean') flashState.midHookCue = p.midHookCue;
+          if (typeof p.voiceEnabled === 'boolean') flashState.voiceEnabled = p.voiceEnabled;
+          if (typeof p.voiceRate === 'number') flashState.voiceRate = p.voiceRate;
+          if (typeof p.qSeconds === 'number') flashState.qSeconds = Math.max(2, Math.min(60, p.qSeconds));
+          if (typeof p.aSeconds === 'number') flashState.aSeconds = Math.max(3, Math.min(90, p.aSeconds));
+          if (typeof p.loopDeck === 'boolean') flashState.loopDeck = p.loopDeck;
+        }
+      } catch (e) {}
+    }
+
+    function saveFlashPrefs() {
+      try {
+        localStorage.setItem(FLASH_PREFS_KEY, JSON.stringify({
+          activeModule: flashState.activeModule,
+          queueMode: flashState.queueMode,
+          weakOnly: flashState.weakOnly,
+          clozeEnabled: flashState.clozeEnabled,
+          midHookCue: flashState.midHookCue,
+          voiceEnabled: flashState.voiceEnabled,
+          voiceRate: flashState.voiceRate,
+          qSeconds: flashState.qSeconds,
+          aSeconds: flashState.aSeconds,
+          loopDeck: flashState.loopDeck
+        }));
+      } catch (e) {}
+    }
+
+    function saveFlashSrs() {
+      try {
+        localStorage.setItem(FLASH_SRS_KEY, JSON.stringify(flashState.srsMap));
+      } catch (e) {}
+    }
+
+    function setAppMode(mode) {
+      flashState.mode = mode === 'flash' ? 'flash' : 'read';
+      document.body.classList.toggle('flash-mode', flashState.mode === 'flash');
+      document.querySelectorAll('#modeSwitchGroup .mode-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-mode') === flashState.mode);
+      });
+      if (flashState.mode === 'flash') {
+        if (!flashState.queue.length) buildFlashQueue(true);
+        syncFlashControlButtons();
+        renderFlashModuleBar();
+        renderFlashCard();
+        if (contentPane) contentPane.scrollTop = 0;
+      } else {
+        stopAutoplay();
+      }
+    }
+
+    function launchFlashForCurrentDoc() {
+      const doc = docs[currentDocIndex];
+      if (doc && doc.type === 'basic') {
+        launchFlashForModule(doc.id);
+      } else {
+        setAppMode('flash');
+      }
+    }
+
+    function launchFlashForModule(moduleId) {
+      flashState.activeModule = moduleId || 'all';
+      saveFlashPrefs();
+      buildFlashQueue(true);
+      setAppMode('flash');
+    }
+
+    function isCardMastered(cardId) {
+      const s = flashState.srsMap[cardId];
+      return Boolean(s && s.reps >= 2 && s.intervalDays >= 3);
+    }
+
+    function isCardWeakOrDue(cardId, now) {
+      const s = flashState.srsMap[cardId];
+      if (!s) return true;
+      return s.dueAt <= now || s.lastRating <= 2;
+    }
+
+    function buildFlashQueue(resetCursor) {
+      const now = Date.now();
+      let pool = flashCards.filter(c => flashState.activeModule === 'all' || c.moduleId === flashState.activeModule);
+      if (flashState.weakOnly) {
+        const filtered = pool.filter(c => isCardWeakOrDue(c.id, now));
+        if (filtered.length > 0) pool = filtered;
+      }
+
+      if (flashState.queueMode === 'shuffle') {
+        pool = pool.slice();
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+      } else if (flashState.queueMode === 'due') {
+        pool = pool.slice().sort((a, b) => {
+          const sa = flashState.srsMap[a.id];
+          const sb = flashState.srsMap[b.id];
+          const score = (s) => {
+            if (!s) return 1; // unseen after due/lapsed
+            if (s.dueAt <= now) return 0; // due now
+            if (s.lastRating === 1) return 0.5;
+            return 2 + (s.dueAt - now) / 1e11;
+          };
+          return score(sa) - score(sb);
+        });
+      }
+
+      flashState.queue = pool;
+      if (resetCursor) {
+        flashState.cursor = 0;
+        resetCardTransientState();
+      } else if (flashState.cursor >= flashState.queue.length) {
+        flashState.cursor = 0;
+      }
+    }
+
+    function resetCardTransientState() {
+      flashState.stage = 0;
+      flashState.phase = 'question';
+      flashState.elapsedMs = 0;
+      flashState.revealedCloze = new Set();
+      flashState.revealedTerms = new Set();
+      flashState.spokenPhaseDoneForCursor = null;
+    }
+
+    function getCurrentFlashCard() {
+      if (!flashState.queue.length) return null;
+      return flashState.queue[flashState.cursor] || null;
+    }
+
+    function renderFlashModuleBar() {
+      const bar = document.getElementById('flashModuleBar');
+      if (!bar) return;
+      const totalAll = flashCards.length;
+      const masteredAll = flashCards.filter(c => isCardMastered(c.id)).length;
+      let html = `<button class="flash-mod-chip ${flashState.activeModule === 'all' ? 'active' : ''}" onclick="selectFlashModule('all')">🌐 All Basic <span class="flash-mod-stat">${masteredAll}/${totalAll}</span></button>`;
+
+      Object.keys(BASIC_MODULE_SHORT_LABELS).forEach(modId => {
+        const modCards = flashCards.filter(c => c.moduleId === modId);
+        if (!modCards.length) return;
+        const mCount = modCards.filter(c => isCardMastered(c.id)).length;
+        const icon = modCards[0].moduleIcon || '📘';
+        const active = flashState.activeModule === modId ? 'active' : '';
+        html += `<button class="flash-mod-chip ${active}" onclick="selectFlashModule('${modId}')">${icon} ${BASIC_MODULE_SHORT_LABELS[modId]} <span class="flash-mod-stat">${mCount}/${modCards.length}</span></button>`;
+      });
+      bar.innerHTML = html;
+    }
+
+    function selectFlashModule(modId) {
+      stopAutoplay();
+      flashState.activeModule = modId;
+      saveFlashPrefs();
+      buildFlashQueue(true);
+      renderFlashModuleBar();
+      renderFlashCard();
+    }
+
+    function setFlashQueueMode(mode) {
+      stopAutoplay();
+      flashState.queueMode = mode;
+      saveFlashPrefs();
+      buildFlashQueue(true);
+      renderFlashCard();
+    }
+
+    function toggleWeakOnly() {
+      stopAutoplay();
+      flashState.weakOnly = !flashState.weakOnly;
+      saveFlashPrefs();
+      buildFlashQueue(true);
+      syncFlashControlButtons();
+      renderFlashCard();
+    }
+
+    function toggleCloze() {
+      flashState.clozeEnabled = !flashState.clozeEnabled;
+      saveFlashPrefs();
+      syncFlashControlButtons();
+      renderFlashCard();
+    }
+
+    function toggleMidHookCue() {
+      flashState.midHookCue = !flashState.midHookCue;
+      saveFlashPrefs();
+      syncFlashControlButtons();
+    }
+
+    function toggleLoopDeck() {
+      flashState.loopDeck = !flashState.loopDeck;
+      saveFlashPrefs();
+      syncFlashControlButtons();
+    }
+
+    function toggleVoice() {
+      if (typeof window.speechSynthesis === 'undefined') return;
+      flashState.voiceEnabled = !flashState.voiceEnabled;
+      if (!flashState.voiceEnabled) stopSpeech();
+      saveFlashPrefs();
+      syncFlashControlButtons();
+      if (flashState.voiceEnabled && flashState.playing) {
+        triggerPhaseSpeechForCurrentState();
+      }
+    }
+
+    function setVoiceRate(val) {
+      const r = parseFloat(val);
+      if (!isNaN(r)) {
+        flashState.voiceRate = r;
+        saveFlashPrefs();
+      }
+    }
+
+    function applySpeedPreset(preset) {
+      const presets = {
+        rapid: [4, 8],
+        standard: [8, 15],
+        deep: [12, 25]
+      };
+      const pair = presets[preset];
+      if (!pair) return;
+      flashState.qSeconds = pair[0];
+      flashState.aSeconds = pair[1];
+      saveFlashPrefs();
+      syncFlashControlButtons();
+    }
+
+    function updateCustomDurations() {
+      const qEl = document.getElementById('inputQSec');
+      const aEl = document.getElementById('inputASec');
+      if (qEl) flashState.qSeconds = Math.max(2, Math.min(60, parseInt(qEl.value, 10) || 8));
+      if (aEl) flashState.aSeconds = Math.max(3, Math.min(90, parseInt(aEl.value, 10) || 15));
+      saveFlashPrefs();
+      syncFlashControlButtons();
+    }
+
+    function syncFlashControlButtons() {
+      const qModeEl = document.getElementById('flashQueueMode');
+      if (qModeEl) qModeEl.value = flashState.queueMode;
+      const weakBtn = document.getElementById('btnWeakOnly');
+      if (weakBtn) weakBtn.classList.toggle('active', flashState.weakOnly);
+      const clozeBtn = document.getElementById('btnCloze');
+      if (clozeBtn) clozeBtn.classList.toggle('active', flashState.clozeEnabled);
+      const hookBtn = document.getElementById('btnMidHook');
+      if (hookBtn) hookBtn.classList.toggle('active', flashState.midHookCue);
+      const loopBtn = document.getElementById('btnLoopDeck');
+      if (loopBtn) loopBtn.classList.toggle('active', flashState.loopDeck);
+
+      const voiceBtn = document.getElementById('btnVoice');
+      const speechSupported = typeof window.speechSynthesis !== 'undefined';
+      if (voiceBtn) {
+        voiceBtn.disabled = !speechSupported;
+        voiceBtn.classList.toggle('active', speechSupported && flashState.voiceEnabled);
+        if (!speechSupported) voiceBtn.title = 'Text-to-Speech unavailable in this browser';
+      }
+      const rateEl = document.getElementById('flashVoiceRate');
+      if (rateEl) rateEl.value = String(flashState.voiceRate);
+
+      const qEl = document.getElementById('inputQSec');
+      const aEl = document.getElementById('inputASec');
+      if (qEl) qEl.value = String(flashState.qSeconds);
+      if (aEl) aEl.value = String(flashState.aSeconds);
+
+      document.querySelectorAll('[data-speed]').forEach(btn => {
+        const sp = btn.getAttribute('data-speed');
+        const match =
+          (sp === 'rapid' && flashState.qSeconds === 4 && flashState.aSeconds === 8) ||
+          (sp === 'standard' && flashState.qSeconds === 8 && flashState.aSeconds === 15) ||
+          (sp === 'deep' && flashState.qSeconds === 12 && flashState.aSeconds === 25);
+        btn.classList.toggle('active', match);
+      });
+
+      const playBtn = document.getElementById('btnPlayPause');
+      if (playBtn) {
+        playBtn.textContent = flashState.playing ? '⏸ Pause Autoplay' : '▶ Start Autoplay';
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMdInline(md) {
+      if (!md) return '';
+      if (typeof marked !== 'undefined') return marked.parse(md);
+      return `<p>${escapeHtml(md)}</p>`;
+    }
+
+    function buildClozeTargets(terms) {
+      const candidates = [];
+      const seen = new Set();
+      const sortedTerms = (terms || []).slice().sort((a, b) => (b.star ? 1 : 0) - (a.star ? 1 : 0));
+      sortedTerms.forEach(t => {
+        if (!t.star && sortedTerms.some(x => x.star)) return;
+        const raw = (t.term || '').trim();
+        if (!raw) return;
+        const variants = [raw];
+        const noParen = raw.replace(/\s*\([^)]*\)/g, '').trim();
+        if (noParen && noParen.length >= 4 && noParen !== raw) variants.push(noParen);
+        variants.forEach(v => {
+          const key = v.toLowerCase();
+          if (v.length >= 3 && !seen.has(key)) {
+            seen.add(key);
+            candidates.push(v);
+          }
+        });
+      });
+      return candidates.sort((a, b) => b.length - a.length);
+    }
+
+    function applyClozeToHtml(html, terms, revealedSet) {
+      if (!flashState.clozeEnabled) return html;
+      const targets = buildClozeTargets(terms);
+      if (!targets.length) return html;
+
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = html;
+
+      const escaped = targets.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const regex = new RegExp(`\\b(${escaped.join('|')})\\b`, 'gi');
+
+      const walker = document.createTreeWalker(wrapper, NodeFilter.SHOW_TEXT, null);
+      const textNodes = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const parentTag = node.parentElement ? node.parentElement.tagName : '';
+        if (['CODE', 'PRE', 'BUTTON', 'SCRIPT', 'STYLE'].includes(parentTag)) continue;
+        if (node.nodeValue && regex.test(node.nodeValue)) {
+          textNodes.push(node);
+        }
+        regex.lastIndex = 0;
+      }
+
+      let blankCounter = 0;
+      textNodes.forEach(tNode => {
+        const text = tNode.nodeValue;
+        const frag = document.createDocumentFragment();
+        let lastIdx = 0;
+        regex.lastIndex = 0;
+        let m;
+        while ((m = regex.exec(text)) !== null) {
+          if (m.index > lastIdx) {
+            frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+          }
+          const matchedText = m[0];
+          const bId = `${matchedText.toLowerCase()}::${blankCounter++}`;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isRev = revealedSet.has(bId) || revealedSet.has('*');
+          btn.className = 'cloze-blank' + (isRev ? ' revealed' : '');
+          btn.textContent = isRev ? matchedText : `${matchedText[0]}____ (${matchedText.length})`;
+          btn.title = isRev ? 'Click to hide' : 'Click to reveal term';
+          btn.setAttribute('data-cloze-id', bId);
+          btn.onclick = () => toggleSingleCloze(bId);
+          frag.appendChild(btn);
+          lastIdx = m.index + matchedText.length;
+        }
+        if (lastIdx < text.length) {
+          frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+        tNode.parentNode.replaceChild(frag, tNode);
+      });
+
+      return wrapper.innerHTML;
+    }
+
+    function toggleSingleCloze(bId) {
+      if (flashState.revealedCloze.has(bId)) flashState.revealedCloze.delete(bId);
+      else flashState.revealedCloze.add(bId);
+      renderFlashCard();
+    }
+
+    function revealAllClozeOnCard() {
+      flashState.revealedCloze.add('*');
+      flashState.revealedTerms.add('*');
+      renderFlashCard();
+    }
+
+    function toggleSingleTermReveal(idx) {
+      const k = String(idx);
+      if (flashState.revealedTerms.has(k)) flashState.revealedTerms.delete(k);
+      else flashState.revealedTerms.add(k);
+      renderFlashCard();
+    }
+
+    function calculateSm2(prev, rating) {
+      const now = Date.now();
+      const dayMs = 86400000;
+      const base = prev || { reps: 0, intervalDays: 0, ease: 2.5, dueAt: now, lastRating: 0, lapses: 0 };
+      let reps = base.reps || 0;
+      let intervalDays = base.intervalDays || 0;
+      let ease = base.ease || 2.5;
+      let lapses = base.lapses || 0;
+
+      if (rating === 1) {
+        reps = 0;
+        intervalDays = 0;
+        ease = Math.max(1.3, ease - 0.2);
+        lapses += 1;
+      } else {
+        if (reps === 0) {
+          intervalDays = rating === 4 ? 4 : 1;
+        } else if (reps === 1) {
+          intervalDays = rating === 2 ? 3 : rating === 4 ? 8 : 6;
+        } else {
+          const factor = rating === 2 ? 1.2 : rating === 4 ? ease * 1.3 : ease;
+          intervalDays = Math.max(1, Math.round(intervalDays * factor));
+        }
+        reps += 1;
+        if (rating === 2) ease = Math.max(1.3, ease - 0.14);
+        else if (rating === 4) ease = Math.min(3.0, ease + 0.12);
+      }
+
+      return {
+        reps,
+        intervalDays,
+        ease: Number(ease.toFixed(2)),
+        dueAt: now + intervalDays * dayMs,
+        lastRating: rating,
+        lapses
+      };
+    }
+
+    function formatIntervalLabel(days) {
+      if (!days || days <= 0) return '<1m';
+      if (days < 30) return `${days}d`;
+      return `${Math.round(days / 30)}mo`;
+    }
+
+    function rateCard(rating) {
+      const card = getCurrentFlashCard();
+      if (!card) return;
+      const next = calculateSm2(flashState.srsMap[card.id], rating);
+      flashState.srsMap[card.id] = next;
+      flashState.reviewedCount += 1;
+      saveFlashSrs();
+
+      if (rating === 1 && flashState.queue.length > 2) {
+        const insertAt = Math.min(flashState.queue.length, flashState.cursor + 4);
+        flashState.queue.splice(insertAt, 0, card);
+      }
+
+      renderFlashModuleBar();
+      nextCard(flashState.playing);
+    }
+
+    function renderFlashCard() {
+      const metaEl = document.getElementById('flashCardMeta');
+      const bodyEl = document.getElementById('flashCardBody');
+      const statsEl = document.getElementById('flashSessionStats');
+      if (!metaEl || !bodyEl) return;
+
+      const card = getCurrentFlashCard();
+      if (!card) {
+        metaEl.innerHTML = `<span class="q-badge">0 / 0</span>`;
+        bodyEl.innerHTML = `<div class="flash-feynman-hint"><span>No cards match the current filter. Try turning off <strong>Weak/Due Only</strong> or selecting <strong>All Basic</strong>.</span></div>`;
+        return;
+      }
+
+      const srs = flashState.srsMap[card.id];
+      let masteryText = 'New';
+      let masteryCls = '';
+      if (srs) {
+        if (srs.reps >= 2 && srs.intervalDays >= 3) {
+          masteryText = `Mastered (${srs.intervalDays}d)`;
+          masteryCls = 'mastered';
+        } else {
+          masteryText = srs.lastRating === 1 ? 'Needs Drill' : `Learning (${srs.reps})`;
+          masteryCls = 'learning';
+        }
+      }
+
+      metaEl.innerHTML = `
+        <span class="q-badge">${escapeHtml(card.qCode)}</span>
+        <span class="company-badge">${escapeHtml(card.moduleIcon)} ${escapeHtml(BASIC_MODULE_SHORT_LABELS[card.moduleId] || card.moduleTitle)}</span>
+        ${card.askedAt ? `<span class="company-badge">🏢 ${escapeHtml(card.askedAt)}</span>` : ''}
+        <span class="flash-mastery-badge">${flashState.cursor + 1} / ${flashState.queue.length}</span>
+        <span class="flash-mastery-badge ${masteryCls}">${masteryText}</span>
+      `;
+
+      // Update SRS button interval hints
+      [1, 2, 3, 4].forEach(r => {
+        const sub = document.getElementById(`srsSub${r}`);
+        if (sub) sub.textContent = formatIntervalLabel(calculateSm2(srs, r).intervalDays);
+      });
+
+      const hasExtra = Boolean(card.code || card.followUp || card.comparison || card.underTheHood);
+      let html = `<div class="flash-question-title">${escapeHtml(card.question)}</div>`;
+
+      if (flashState.stage === 0) {
+        html += `
+          <div class="flash-feynman-hint">
+            <span>🧠 <strong>Active Recall:</strong> State the 1-line definition + 30s spoken answer before flipping.</span>
+            <div class="flash-stage-actions">
+              <button class="btn-flash-stage" onclick="peekHook()">🧠 Memory Hook (H)</button>
+              <button class="btn-flash-stage" onclick="revealUpToStage(2)">⚡ One-Line</button>
+              <button class="btn-flash-stage primary" onclick="revealUpToStage(3)">👁 Reveal Answer (Enter)</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (flashState.stage >= 1 && card.memoryHook) {
+        html += `
+          <div class="flash-layer flash-layer-hook">
+            <div class="flash-layer-label">
+              <span>🧠 Memory Hook</span>
+              ${flashState.stage === 1 ? `<button class="btn-flash-stage primary" onclick="revealUpToStage(3)">Reveal Answer (Enter)</button>` : ''}
+            </div>
+            <div class="markdown-body">${renderMdInline(card.memoryHook)}</div>
+          </div>
+        `;
+      }
+
+      if (flashState.stage >= 2 && card.oneLine) {
+        const oneHtml = applyClozeToHtml(renderMdInline(card.oneLine), card.terms, flashState.revealedCloze);
+        html += `
+          <div class="flash-layer flash-layer-oneline">
+            <div class="flash-layer-label">
+              <span>⚡ One-Line Answer</span>
+              ${flashState.stage === 2 ? `<button class="btn-flash-stage primary" onclick="revealUpToStage(3)">🗣️ Full Spoken Answer</button>` : ''}
+            </div>
+            <div class="markdown-body">${oneHtml}</div>
+          </div>
+        `;
+      }
+
+      if (flashState.stage >= 3) {
+        const spokenHtml = applyClozeToHtml(renderMdInline(card.spokenAnswer), card.terms, flashState.revealedCloze);
+        html += `
+          <div class="flash-layer flash-layer-spoken">
+            <div class="flash-layer-label">
+              <span>🗣️ Spoken Answer (30–45s)</span>
+              ${flashState.clozeEnabled ? `<button class="btn-flash-stage" onclick="revealAllClozeOnCard()">👁 Reveal All Blanks</button>` : ''}
+            </div>
+            <div class="markdown-body">${spokenHtml}</div>
+          </div>
+        `;
+
+        if (card.terms && card.terms.length) {
+          html += `
+            <div class="flash-layer flash-layer-terms">
+              <div class="flash-layer-label"><span>🎯 Terms Interviewers Listen For</span></div>
+              <div class="flash-terms-grid">
+                ${card.terms.map((t, idx) => {
+                  const masked = flashState.clozeEnabled && t.star && !flashState.revealedTerms.has(String(idx)) && !flashState.revealedTerms.has('*');
+                  const pillText = masked ? `${t.term[0]}____ (tap to reveal)` : `${t.star ? '⭐ ' : ''}${t.term}`;
+                  return `
+                    <div class="flash-term-row">
+                      <button type="button" class="flash-term-pill ${t.star ? 'star' : ''}" onclick="toggleSingleTermReveal(${idx})">${escapeHtml(pillText)}</button>
+                      <span>${escapeHtml(t.gloss)}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        if (hasExtra) {
+          const extraBlocks = [
+            card.code ? `<div><strong>💻 Code</strong>${renderMdInline(card.code)}</div>` : '',
+            card.followUp ? `<div><strong>⚠️ Likely Follow-Up</strong>${renderMdInline(card.followUp)}</div>` : '',
+            card.comparison ? `<div><strong>📊 Quick Comparison</strong>${renderMdInline(card.comparison)}</div>` : '',
+            card.underTheHood ? `<div><strong>🔬 Under the Hood</strong>${renderMdInline(card.underTheHood)}</div>` : ''
+          ].filter(Boolean).join('');
+          html += `
+            <details class="flash-extra-details">
+              <summary>🔬 Deepen Context (Code, Follow-Up, Comparison & Internals)</summary>
+              <div class="flash-extra-content markdown-body">${extraBlocks}</div>
+            </details>
+          `;
+        }
+      }
+
+      bodyEl.innerHTML = html;
+      if (typeof hljs !== 'undefined') {
+        bodyEl.querySelectorAll('pre code').forEach(block => {
+          try { hljs.highlightElement(block); } catch (e) {}
+        });
+      }
+
+      if (statsEl) {
+        const masteredTotal = flashCards.filter(c => isCardMastered(c.id)).length;
+        statsEl.textContent = `${flashState.reviewedCount} rated this session · ${masteredTotal}/${flashCards.length} basic cards mastered`;
+      }
+
+      updateFlashTimerUI();
+    }
+
+    function revealUpToStage(targetStage) {
+      flashState.stage = Math.max(flashState.stage, targetStage);
+      if (targetStage >= 2 && flashState.playing && flashState.phase === 'question') {
+        flashState.phase = 'answer';
+        flashState.elapsedMs = 0;
+        if (flashState.voiceEnabled) triggerPhaseSpeechForCurrentState();
+      }
+      renderFlashCard();
+    }
+
+    function peekHook() {
+      revealUpToStage(1);
+    }
+
+    function stepStageOrReveal() {
+      if (flashState.stage < 1) revealUpToStage(1);
+      else if (flashState.stage < 2) revealUpToStage(2);
+      else if (flashState.stage < 3) revealUpToStage(3);
+      else revealAllClozeOnCard();
+    }
+
+    function nextCard(keepPlaying) {
+      stopSpeech();
+      if (!flashState.queue.length) return;
+      if (flashState.cursor + 1 >= flashState.queue.length) {
+        if (flashState.loopDeck) {
+          flashState.cursor = 0;
+        } else {
+          stopAutoplay();
+          return;
+        }
+      } else {
+        flashState.cursor += 1;
+      }
+      resetCardTransientState();
+      if (!keepPlaying && flashState.playing) {
+        // Keep autoplay running cleanly from Phase 1 on manual skip
+      }
+      renderFlashCard();
+      if (flashState.playing && flashState.voiceEnabled) {
+        triggerPhaseSpeechForCurrentState();
+      }
+    }
+
+    function prevCard() {
+      stopSpeech();
+      if (!flashState.queue.length) return;
+      flashState.cursor = flashState.cursor > 0 ? flashState.cursor - 1 : flashState.queue.length - 1;
+      resetCardTransientState();
+      renderFlashCard();
+      if (flashState.playing && flashState.voiceEnabled) {
+        triggerPhaseSpeechForCurrentState();
+      }
+    }
+
+    function stripForSpeech(md) {
+      return String(md || '')
+        .replace(/```[\s\S]*?```/g, '')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/[⚡🗣️🎯🧠💻⚠️📊🔬⭐]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function stopSpeech() {
+      flashState.ttsSpeaking = false;
+      if (typeof window.speechSynthesis !== 'undefined') {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
+    }
+
+    function speakText(text) {
+      if (!flashState.voiceEnabled || typeof window.speechSynthesis === 'undefined') return;
+      const clean = stripForSpeech(text);
+      if (!clean) return;
+      stopSpeech();
+      try {
+        const utt = new SpeechSynthesisUtterance(clean);
+        utt.rate = flashState.voiceRate || 1.1;
+        utt.onstart = () => { flashState.ttsSpeaking = true; };
+        utt.onend = () => { flashState.ttsSpeaking = false; };
+        utt.onerror = () => { flashState.ttsSpeaking = false; };
+        flashState.ttsSpeaking = true;
+        window.speechSynthesis.speak(utt);
+      } catch (e) {
+        flashState.ttsSpeaking = false;
+      }
+    }
+
+    function triggerPhaseSpeechForCurrentState() {
+      const card = getCurrentFlashCard();
+      if (!card || !flashState.voiceEnabled) return;
+      if (flashState.phase === 'question') {
+        speakText(card.question);
+      } else {
+        speakText(`${card.oneLine}. ${card.spokenAnswer}`);
+      }
+    }
+
+    function updateFlashTimerUI() {
+      const bar = document.getElementById('flashTimerBar');
+      const pill = document.getElementById('flashPhasePill');
+      if (!bar || !pill) return;
+
+      if (!flashState.playing) {
+        bar.style.width = '0%';
+        bar.className = 'flash-timer-fill';
+        pill.className = 'flash-phase-pill';
+        pill.textContent = flashState.stage >= 3 ? '✅ REVEALED (PAUSED)' : '⏸ PAUSED';
+        return;
+      }
+
+      if (flashState.phase === 'question') {
+        const totalMs = flashState.qSeconds * 1000;
+        const pct = Math.min(100, (flashState.elapsedMs / totalMs) * 100);
+        const rem = Math.max(0, (totalMs - flashState.elapsedMs) / 1000).toFixed(1);
+        bar.style.width = `${pct}%`;
+        bar.className = 'flash-timer-fill' + (flashState.stage >= 1 ? ' phase-hook' : '');
+        pill.className = 'flash-phase-pill playing-q';
+        pill.textContent = flashState.stage >= 1 ? `🧠 HOOK CUE • ${rem}s` : `❓ RECALL • ${rem}s`;
+      } else {
+        const totalMs = flashState.aSeconds * 1000;
+        const pct = Math.min(100, (flashState.elapsedMs / totalMs) * 100);
+        const rem = Math.max(0, (totalMs - flashState.elapsedMs) / 1000).toFixed(1);
+        bar.style.width = `${pct}%`;
+        bar.className = 'flash-timer-fill phase-answer';
+        pill.className = 'flash-phase-pill playing-a';
+        pill.textContent = `✅ STUDY ANSWER • ${rem}s`;
+      }
+    }
+
+    function tickAutoplay() {
+      if (!flashState.playing) return;
+      flashState.elapsedMs += 100;
+
+      if (flashState.phase === 'question') {
+        const qMs = flashState.qSeconds * 1000;
+        if (flashState.midHookCue && flashState.stage === 0 && flashState.elapsedMs >= qMs * 0.6) {
+          flashState.stage = 1;
+          renderFlashCard();
+          return;
+        }
+        if (flashState.elapsedMs >= qMs && (!flashState.voiceEnabled || !flashState.ttsSpeaking)) {
+          flashState.phase = 'answer';
+          flashState.elapsedMs = 0;
+          flashState.stage = 3;
+          renderFlashCard();
+          if (flashState.voiceEnabled) triggerPhaseSpeechForCurrentState();
+          return;
+        }
+      } else {
+        const aMs = flashState.aSeconds * 1000;
+        if (flashState.elapsedMs >= aMs && (!flashState.voiceEnabled || !flashState.ttsSpeaking)) {
+          nextCard(true);
+          return;
+        }
+      }
+      updateFlashTimerUI();
+    }
+
+    function startAutoplay() {
+      if (!flashState.queue.length) buildFlashQueue(true);
+      if (!flashState.queue.length) return;
+      stopAutoplay(true);
+      flashState.playing = true;
+      flashState.elapsedMs = 0;
+      if (flashState.stage >= 2) {
+        flashState.phase = 'answer';
+      } else {
+        flashState.phase = 'question';
+      }
+      syncFlashControlButtons();
+      updateFlashTimerUI();
+      if (flashState.voiceEnabled) triggerPhaseSpeechForCurrentState();
+      flashState.timerId = setInterval(tickAutoplay, 100);
+    }
+
+    function stopAutoplay(silent) {
+      flashState.playing = false;
+      if (flashState.timerId) {
+        clearInterval(flashState.timerId);
+        flashState.timerId = null;
+      }
+      stopSpeech();
+      if (!silent) {
+        syncFlashControlButtons();
+        updateFlashTimerUI();
+      }
+    }
+
+    function toggleAutoplay() {
+      if (flashState.playing) stopAutoplay();
+      else startAutoplay();
+    }
+
+    function openCurrentCardInReader() {
+      const card = getCurrentFlashCard();
+      if (!card) return;
+      const docIdx = docs.findIndex(d => d.id === card.moduleId);
+      setAppMode('read');
+      if (docIdx >= 0) {
+        selectDoc(docIdx).then(() => {
+          setTimeout(() => jumpToHeading(card.headingId), 120);
+        });
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && flashState.playing) {
+        stopAutoplay();
       }
     });
 
@@ -1996,6 +3589,8 @@
     } catch (e) {}
 
     // Initialize App
+    loadFlashState();
+    buildFlashQueue(true);
     renderNav();
     selectDoc(0);
   </script>
