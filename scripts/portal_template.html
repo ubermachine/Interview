@@ -2002,8 +2002,8 @@
         <button class="filter-pill" data-filter="deep" onclick="setNavFilter('deep')">🟣 Deep</button>
         <button class="filter-pill" data-filter="revision" onclick="setNavFilter('revision')">🌟 Rev</button>
       </div>
-      <button class="btn-launch-flash" style="width: 100%; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="setAppMode('flash'); if (window.innerWidth <= 900 && !document.body.classList.contains('sidebar-collapsed')) toggleSidebar();">
-        ⚡ Flash & Memory Mode (188 Basic Qs)
+      <button id="sidebarFlashBtn" class="btn-launch-flash" style="width: 100%; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="setAppMode('flash', false); if (window.innerWidth <= 900 && !document.body.classList.contains('sidebar-collapsed')) toggleSidebar();">
+        ⚡ Flash & Memory Mode (272 Qs)
       </button>
     </div>
     
@@ -2027,7 +2027,7 @@
         </button>
         <div class="mode-switch" id="modeSwitchGroup" role="tablist" aria-label="Study Mode">
           <button class="mode-btn active" data-mode="read" onclick="setAppMode('read')" title="Full reading view">📖 Read</button>
-          <button class="mode-btn" data-mode="flash" onclick="setAppMode('flash')" title="Basic Modules Autoplay & Memory Trainer">⚡ Flash</button>
+          <button class="mode-btn" data-mode="flash" onclick="setAppMode('flash', true)" title="Autoplay & Memory Trainer (matches current module if supported)">⚡ Flash</button>
         </div>
         <div class="doc-badge" id="currentDocLabel">
           <span class="doc-icon">🚀</span>
@@ -2312,7 +2312,8 @@
             toggleSidebar();
           }
           if (document.body.classList.contains('flash-mode')) {
-            if (doc.type === 'basic') {
+            const hasFlash = Array.isArray(flashCards) && flashCards.some(c => c.moduleId === doc.id);
+            if (hasFlash) {
               launchFlashForModule(doc.id);
             } else {
               setAppMode('read');
@@ -2340,8 +2341,8 @@
       const banner = document.getElementById('basicFlashBanner');
       const bannerInfo = document.getElementById('basicBannerInfo');
       if (banner) {
-        if (doc.type === 'basic' && Array.isArray(flashCards)) {
-          const modCount = flashCards.filter(c => c.moduleId === doc.id).length;
+        const modCount = Array.isArray(flashCards) ? flashCards.filter(c => c.moduleId === doc.id).length : 0;
+        if (modCount > 0) {
           if (bannerInfo) {
             bannerInfo.textContent = `${modCount} Q&A cards in ${doc.title} — drill one-by-one with timed autoplay, Cloze blanks & spaced repetition.`;
           }
@@ -2829,13 +2830,15 @@
     const FLASH_SRS_KEY = 'study_portal_flash_srs_v1';
     const FLASH_PREFS_KEY = 'study_portal_flash_prefs_v1';
     const BASIC_MODULE_SHORT_LABELS = {
-      '01_DotNet_Core_Basic_Interview': '01 .NET Core',
+      '01_DotNet_Core_Basic_Interview': '01 .NET Basic',
+      '01_DotNet_Core_Deep_Dive': '01 .NET 🇮🇳 Hitlist',
       '02_SQL_Server_Basic_Interview': '02 SQL Server',
       '03_Angular_Signals_Basic_Interview': '03 Angular',
       '04_Microservices_Basic_Interview': '04 Microservices',
       '05_Concurrency_Locks_Basic_Interview': '05 Concurrency',
       '06_Security_DevOps_Basic_Interview': '06 Security',
-      '07_Real_Forum_Questions_Basic_Interview': '07 Forum Qs'
+      '07_Real_Forum_Questions_Basic_Interview': '07 Forum Basic',
+      '08_Real_Forum_Questions_DotNet_SQL_India': '08 🇮🇳 Top 50'
     };
 
     let flashCards = [];
@@ -2919,13 +2922,21 @@
       } catch (e) {}
     }
 
-    function setAppMode(mode) {
+    function setAppMode(mode, matchCurrentDoc) {
       flashState.mode = mode === 'flash' ? 'flash' : 'read';
       document.body.classList.toggle('flash-mode', flashState.mode === 'flash');
       document.querySelectorAll('#modeSwitchGroup .mode-btn').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-mode') === flashState.mode);
       });
       if (flashState.mode === 'flash') {
+        if (matchCurrentDoc) {
+          const curDoc = docs[currentDocIndex];
+          if (curDoc && flashCards.some(c => c.moduleId === curDoc.id)) {
+            flashState.activeModule = curDoc.id;
+            saveFlashPrefs();
+            buildFlashQueue(true);
+          }
+        }
         if (!flashState.queue.length) buildFlashQueue(true);
         syncFlashControlButtons();
         renderFlashModuleBar();
@@ -2938,10 +2949,10 @@
 
     function launchFlashForCurrentDoc() {
       const doc = docs[currentDocIndex];
-      if (doc && doc.type === 'basic') {
+      if (doc && flashCards.some(c => c.moduleId === doc.id)) {
         launchFlashForModule(doc.id);
       } else {
-        setAppMode('flash');
+        setAppMode('flash', false);
       }
     }
 
@@ -2965,7 +2976,12 @@
 
     function buildFlashQueue(resetCursor) {
       const now = Date.now();
-      let pool = flashCards.filter(c => flashState.activeModule === 'all' || c.moduleId === flashState.activeModule);
+      let pool = flashCards.filter(c => {
+        if (flashState.activeModule === 'all') return true;
+        if (flashState.activeModule === '__basic__') return c.category === 'basic';
+        if (flashState.activeModule === '__hitlist__') return c.category === 'hitlist';
+        return c.moduleId === flashState.activeModule;
+      });
       if (flashState.weakOnly) {
         const filtered = pool.filter(c => isCardWeakOrDue(c.id, now));
         if (filtered.length > 0) pool = filtered;
@@ -3019,7 +3035,16 @@
       if (!bar) return;
       const totalAll = flashCards.length;
       const masteredAll = flashCards.filter(c => isCardMastered(c.id)).length;
-      let html = `<button class="flash-mod-chip ${flashState.activeModule === 'all' ? 'active' : ''}" onclick="selectFlashModule('all')">🌐 All Basic <span class="flash-mod-stat">${masteredAll}/${totalAll}</span></button>`;
+      const basicCards = flashCards.filter(c => c.category === 'basic');
+      const hitlistCards = flashCards.filter(c => c.category === 'hitlist');
+      const masteredBasic = basicCards.filter(c => isCardMastered(c.id)).length;
+      const masteredHitlist = hitlistCards.filter(c => isCardMastered(c.id)).length;
+
+      let html = `
+        <button class="flash-mod-chip ${flashState.activeModule === 'all' ? 'active' : ''}" onclick="selectFlashModule('all')">🌐 All <span class="flash-mod-stat">${masteredAll}/${totalAll}</span></button>
+        <button class="flash-mod-chip ${flashState.activeModule === '__basic__' ? 'active' : ''}" onclick="selectFlashModule('__basic__')">🟢 All Basic <span class="flash-mod-stat">${masteredBasic}/${basicCards.length}</span></button>
+        <button class="flash-mod-chip ${flashState.activeModule === '__hitlist__' ? 'active' : ''}" onclick="selectFlashModule('__hitlist__')">🇮🇳 Indian Hitlist <span class="flash-mod-stat">${masteredHitlist}/${hitlistCards.length}</span></button>
+      `;
 
       Object.keys(BASIC_MODULE_SHORT_LABELS).forEach(modId => {
         const modCards = flashCards.filter(c => c.moduleId === modId);

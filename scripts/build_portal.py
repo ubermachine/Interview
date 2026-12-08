@@ -229,12 +229,17 @@ SECTION_KEY_MAP = [
 
 
 def _parse_heading(raw_heading):
-    """Split an H2 question heading into (q_code, question_text)."""
+    """Split a question heading into (q_code, asked_from_heading, question_text)."""
     clean = raw_heading.strip()
-    m = re.match(r'^((?:Q?\d+[A-Za-z]?)(?:\.\d+)?)\s*[:\-–]?\s+(.+)$', clean)
+    m = re.match(r'^((?:Q?\d+[A-Za-z]?)(?:\.\d+)?)\s*(?:\(([^)]+)\))?\s*[:\-–]?\s+(.+)$', clean)
     if m:
-        return m.group(1).strip(), m.group(2).strip()
-    return '', clean
+        q_code = m.group(1).strip()
+        asked_in_heading = (m.group(2) or '').strip()
+        q_text = m.group(3).strip()
+        if len(q_text) >= 2 and q_text[0] == '"' and q_text[-1] == '"':
+            q_text = q_text[1:-1].strip()
+        return q_code, asked_in_heading, q_text
+    return '', '', clean
 
 
 def _parse_terms(terms_raw):
@@ -267,7 +272,7 @@ def _extract_sections(body):
             header_lookup[lbl] = field
 
     escaped = '|'.join(re.escape(lbl) for lbl in header_lookup)
-    pattern = re.compile(rf'(?m)^\*\*({escaped})\*\*\s*$')
+    pattern = re.compile(rf'(?m)^(?:[-*]\s*)?\*\*({escaped})\*\*\s*$')
     matches = list(pattern.finditer(body))
 
     sections = {}
@@ -282,23 +287,33 @@ def _extract_sections(body):
 
 
 def extract_basic_flash_cards(manifest_items, workspace_dir):
-    """Extract structured Q&A flashcards from all 'basic' modules."""
+    """Extract structured Q&A flashcards from all Basic and Indian Hitlist modules."""
     cards = []
     seen_ids = set()
 
     for item in manifest_items:
-        if item.get('type') != 'basic':
+        is_basic = item.get('type') == 'basic'
+        is_hitlist = 'Indian Hitlist' in item.get('badge', '')
+        if not (is_basic or is_hitlist):
             continue
+        category = 'basic' if is_basic else 'hitlist'
+
         md_path = os.path.join(workspace_dir, item['filename'])
         if not os.path.exists(md_path):
             continue
         with open(md_path, 'r', encoding='utf-8') as f:
             content = f.read()
 
-        # Match the exact H2 count that marked.parse() renders in #articleBody
-        raw_h2_sections = re.split(r'(?m)^## ', content)[1:]
+        # Detect whether questions are H2 (## ) or H3 (### )
+        has_h3_questions = bool(re.search(r'(?m)^### Q\d+', content)) and not bool(re.search(r'(?m)^## Q\d+', content))
+        split_pat = r'(?m)^### ' if has_h3_questions else r'(?m)^## '
+        id_prefix = 'q' if has_h3_questions else 'sec'
+
+        raw_sections = re.split(split_pat, content)[1:]
         card_num = 0
-        for sec_idx, raw_sec in enumerate(raw_h2_sections, 1):
+        for sec_idx, raw_sec in enumerate(raw_sections, 1):
+            if has_h3_questions:
+                raw_sec = re.split(r'(?m)^## ', raw_sec, maxsplit=1)[0]
             if 'One-line answer' not in raw_sec and 'Spoken answer' not in raw_sec:
                 continue
 
@@ -310,7 +325,10 @@ def extract_basic_flash_cards(manifest_items, workspace_dir):
             asked_at = asked_match.group(1).strip() if asked_match else ''
 
             sections = _extract_sections(body)
-            q_code, question = _parse_heading(raw_heading)
+            q_code, asked_from_heading, question = _parse_heading(raw_heading)
+            if not asked_at and asked_from_heading:
+                asked_at = asked_from_heading
+
             card_num += 1
             base_id = f"{item['id']}::{q_code or card_num}"
             card_id = base_id if base_id not in seen_ids else f"{base_id}-{card_num}"
@@ -321,8 +339,9 @@ def extract_basic_flash_cards(manifest_items, workspace_dir):
                 'moduleId': item['id'],
                 'moduleTitle': item['title'],
                 'moduleIcon': item['icon'],
+                'category': category,
                 'indexInModule': card_num,
-                'headingId': f'sec-{sec_idx}',
+                'headingId': f'{id_prefix}-{sec_idx}',
                 'qCode': q_code or f'Q{card_num}',
                 'question': question,
                 'askedAt': asked_at,
