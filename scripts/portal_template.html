@@ -997,6 +997,11 @@
     .markdown-body table th, .markdown-body table td {
       border: 1px solid var(--border-color) !important;
       padding: 12px 16px !important;
+      color: var(--text-color) !important;
+    }
+    .markdown-body table tr {
+      background-color: var(--card-bg) !important;
+      border-top: 1px solid var(--border-color) !important;
     }
     .markdown-body table th {
       background-color: var(--table-header-bg) !important;
@@ -1006,11 +1011,17 @@
       font-size: 12px;
       letter-spacing: 0.5px;
     }
+    .markdown-body table tbody tr:nth-child(2n),
     .markdown-body table tr:nth-child(2n) {
       background-color: var(--table-stripe) !important;
     }
     .markdown-body table tr:hover {
       background-color: var(--card-hover-bg) !important;
+    }
+    .markdown-body hr {
+      height: 1px !important;
+      background-color: var(--border-color) !important;
+      border: 0 !important;
     }
 
     /* Mermaid Diagrams */
