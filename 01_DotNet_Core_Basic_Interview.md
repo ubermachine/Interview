@@ -72,7 +72,7 @@ Before memorizing individual questions, picture how a .NET Web API actually runs
 **Generational GC** means the runtime groups objects by expected lifetime into Gen 0, Gen 1, Gen 2, and the LOH.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Under the **generational hypothesis**, most new objects die almost right after creation. So .NET splits memory into **ephemeral generations**—**Gen 0** for brand-new objects and **Gen 1** as a quick buffer—while survivors move to **Gen 2**. Anything 85 KB or bigger goes straight to the **Large Object Heap (LOH)**, which isn't compacted by default. Reusing buffers via `MemoryPool` cuts **GC pressure** and slow pauses.
+Under the **generational hypothesis**, most new objects die right after they are created. So .NET groups short-lived objects into **ephemeral generations**—**Gen 0** for brand-new objects and **Gen 1** as a quick buffer—while survivors move to **Gen 2**. Anything 85 KB or bigger goes straight to the **Large Object Heap (LOH)**, which isn't compacted by default. Reusing buffers via `MemoryPool` cuts **GC pressure**.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Generational hypothesis** — most objects die very shortly after allocation
@@ -165,7 +165,7 @@ Server GC assigns each core an independent allocation segment. When any segment 
 **Deterministic cleanup** means Dispose releases resources immediately, while Finalize is an unpredictable runtime fallback.
 
 **🗣️ Spoken answer (30–45 seconds)**
-`Dispose()` gives **deterministic cleanup**, closing **unmanaged resources** like files and sockets right away at a known line of code. A **Finalizer (~ClassName)** is an unpredictable safety net that runs much later on a background GC thread. Relying on finalizers keeps objects alive longer and promotes them to Gen 2. Calling **GC.SuppressFinalize** inside `Dispose` skips that extra step, and a **using statement** ensures `Dispose` always runs.
+`IDisposable` is a contract saying an object knows how to clean up **unmanaged resources** like file handles, database connections, and sockets. Calling `Dispose()` gives **deterministic cleanup**—releasing them immediately—and a **using statement** compiles to `try-finally` so `Dispose()` always runs. A **Finalizer (~ClassName)** is never called by you; the GC calls it later as a fallback, which promotes objects to Gen 2. Always call **GC.SuppressFinalize** inside `Dispose()`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Deterministic cleanup** — freeing resources immediately at a known location
@@ -180,13 +180,16 @@ Dispose is returning your rental car keys immediately; Finalize is the company h
 
 **💻 Code**
 ```csharp
-// ❌ Bad: leaks handle if exception occurs
+// ❌ Bad: leaks handle if exception occurs before Close()
 var stream = new FileStream("data.bin", FileMode.Open);
-Process(stream);
 
-// ✅ Good: deterministic cleanup via using declaration
-using var safeStream = new FileStream("data.bin", FileMode.Open);
-Process(safeStream);
+// ✅ Good: IDisposable + using releases immediately and skips Finalizer
+public class SafeFile : IDisposable {
+    private readonly FileStream _fs = new("data.bin", FileMode.Open);
+    public void Dispose() { _fs.Dispose(); GC.SuppressFinalize(this); }
+    ~SafeFile() => _fs.Dispose(); // Fallback called by GC only
+}
+using var file = new SafeFile(); // Calls Dispose() automatically
 ```
 
 **⚠️ Likely follow-up**
@@ -212,7 +215,7 @@ Objects with finalizers survive generation zero collections because they require
 **IAsyncStateMachine** is a compiler-generated struct that pauses and resumes async methods, releasing the thread during I/O.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The C# compiler turns every `async` method into an **IAsyncStateMachine** struct that pauses at `await` and resumes later. When you `await` network I/O, **thread yielding** sends your worker thread right back to the pool to serve other users. No extra background thread is created. When data arrives, the OS signals .NET via **I/O Completion Ports (IOCP)**, and any free pool thread finishes the method.
+When I'm waiting on an external resource like a database, file, or API, I use `async`/`await`. The C# compiler turns the method into an **IAsyncStateMachine** struct that pauses at `await` and uses **thread yielding** to return the worker thread to the pool. No extra background thread is spawned. When data arrives, the OS notifies .NET via **I/O Completion Ports (IOCP)**, and any free pool thread resumes the method.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **IAsyncStateMachine** — compiler-generated struct tracking execution across suspensions
@@ -349,7 +352,7 @@ The CLR thread pool uses a hill-climbing algorithm to regulate concurrency. When
 **RequestDelegate** is the Func<HttpContext, Task> that chains middleware into a bidirectional request-response pipeline.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Every middleware is a **RequestDelegate** (`Func<HttpContext, Task>`) chained into a **bidirectional pipeline**—running before the controller on the way in, and again on the way out. Middleware before `UseRouting` only sees raw HTTP requests. Middleware after `UseRouting` crosses the **endpoint routing boundary** and can read route attributes and auth metadata. However, middleware never sees controller parameters or `ModelState`—those belong to MVC filters.
+Every middleware is a **RequestDelegate** (`Func<HttpContext, Task>`) running both on the way in and on the way out (**bidirectional pipeline**). `app.Use()` is chainable and calls `await next()` to pass control forward, whereas `app.Run()` is terminal middleware that ends the pipeline. After `UseRouting` crosses the **endpoint routing boundary**, middleware sees route metadata, while `ModelState` belongs to MVC filters.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **RequestDelegate** — Func<HttpContext, Task> processing web requests
@@ -364,15 +367,15 @@ An airport security line where each guard inspects your ticket sequentially, pas
 
 **💻 Code**
 ```csharp
-// ❌ Bad: terminal middleware stops all downstream components
-app.Run(async ctx => await ctx.Response.WriteAsync("Done"));
-
-// ✅ Good: chains execution and measures downstream duration
+// ✅ Good: app.Use chains downstream via await next()
 app.Use(async (ctx, next) => {
     var sw = Stopwatch.StartNew();
-    await next();
+    await next(); // Calls next middleware
     ctx.Response.Headers["X-Elapsed"] = sw.ElapsedMilliseconds.ToString();
 });
+
+// ❌ Terminal: app.Run ends pipeline (nothing after it runs)
+app.Run(async ctx => await ctx.Response.WriteAsync("Done"));
 ```
 
 **⚠️ Likely follow-up**
@@ -398,7 +401,7 @@ Application builder chains Use calls in reverse order using delegate closures. T
 **Captive dependency** means a long-lived service traps a shorter-lived one, causing leaks or concurrency bugs.
 
 **🗣️ Spoken answer (30–45 seconds)**
-ASP.NET Core has three DI lifetimes: **Transient** (new every time), **Scoped** (one per HTTP request), and **Singleton** (one for the whole app). A **captive dependency** happens when a Singleton injects a Scoped service like `DbContext` directly, trapping it forever and crashing concurrent requests. To use scoped services inside a Singleton safely, inject **IServiceScopeFactory** and call `CreateScope()` inside a `using` block.
+Dependency Injection injects dependencies into a class instead of creating them inside, giving loose coupling and easy testing with constructor injection. ASP.NET Core has three lifetimes: **Transient** (new every time), **Scoped** (**Scoped lifetime**—one per HTTP request, created at start and disposed at end even if worker threads are reused), and **Singleton** (one app-wide). A **captive dependency** traps Scoped `DbContext` inside a Singleton; fix it using **IServiceScopeFactory** and `CreateScope()`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Captive dependency** — long-lived service trapping a shorter-lived one
@@ -498,7 +501,7 @@ IHttpClientFactory creates an ActiveHandlerTrackingEntry. After two minutes, the
 **SOLID** is five OOP design principles that isolate changes, reduce coupling, and ensure maintainability.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**SOLID** gives you five simple rules to keep code clean. **Single Responsibility** means one class has one clear job. **Open/Closed** lets you add new features via interfaces without editing old tested code. Liskov Substitution ensures child classes work cleanly wherever a parent is expected. Interface Segregation keeps interfaces small and focused. **Dependency Inversion** injects interfaces via DI so swapping payment gateways doesn't touch checkout code.
+**SOLID** is five design principles for clean, maintainable code. **Single Responsibility** means a class has only one reason to change. **Open/Closed** means open for extension via interfaces, closed for modifying existing code. Liskov Substitution asks: "Should this class really inherit from this parent?"—subclasses must replace parents safely. Interface Segregation prevents forcing unused interface methods. **Dependency Inversion** keeps high-level and low-level modules depending on abstractions via DI.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Single Responsibility** — class should have only one reason to change
@@ -513,14 +516,16 @@ A smartphone where you plug in headphones and install apps without opening the m
 
 **💻 Code**
 ```csharp
-// ❌ Bad: tightly coupled to concrete class
-public class OrderService {
-    private readonly SqlRepo _repo = new();
-}
+// ❌ Bad: concrete dependency violates DIP and OCP
+public class OrderService { private readonly SqlRepo _repo = new(); }
 
-// ✅ Good: depends on abstraction via DI
-public class OrderService(IOrderRepo repo) {
-    private readonly IOrderRepo _repo = repo;
+// ✅ Good: SRP + OCP + DIP via focused interface injection
+public interface IPaymentGateway { Task PayAsync(decimal amt); }
+public class UpiGateway : IPaymentGateway {
+    public Task PayAsync(decimal amt) => Task.CompletedTask;
+}
+public class OrderService(IPaymentGateway gateway) {
+    public Task Checkout(decimal amt) => gateway.PayAsync(amt);
 }
 ```
 
@@ -549,7 +554,7 @@ In ASP.NET Core, Dependency Inversion is implemented via the built-in IServicePr
 **IQueryable** is a provider-based interface that compiles expression trees into SQL for server-side evaluation.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**IQueryable<T>** keeps your LINQ filter as an **expression tree** so EF Core turns it into SQL for **server-side evaluation** on the database. **IEnumerable<T>** pulls all rows into C# memory and filters there, using deferred execution. `ICollection<T>` adds `Add`, `Remove`, and `Count`, while `IList<T>` adds index access like `list[0]`. Keeping queries as `IQueryable` stopped loading whole tables into API RAM.
+Both `IEnumerable` and `IQueryable` use **deferred execution**—the query executes only when enumerated via `foreach` or `ToList()`. **IEnumerable<T>** is LINQ-to-Objects, pulling rows into memory and filtering client-side. **IQueryable<T>** is LINQ-to-SQL/EF, storing an **expression tree** so EF translates filters into SQL and runs them on the database server. `ICollection<T>` adds count, `Add`, and `Remove`, while `IList<T>` adds indexed access like `list[0]`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **IQueryable<T>** — provider-based query compiling expression trees into SQL
@@ -597,7 +602,7 @@ IQueryable wraps an IQueryProvider. When LINQ operators append to the expression
 **String immutability** means every modification allocates a new object; **StringBuilder** mutates an internal buffer in place.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**String immutability** means C# strings cannot be changed after creation—every concatenation allocates a brand-new heap object. **StringBuilder** maintains a growable internal buffer that mutates in place, avoiding intermediate allocations. In loops, repeated string += creates heavy **GC pressure** from short-lived Gen 0 objects. The CLR also uses **string interning** to share a single heap instance for identical literals. In my project, replacing concatenation in a CSV loop with StringBuilder cut Gen 0 pauses significantly.
+**String immutability** means a `string` cannot change once created—every `+` creates a brand-new string on the heap. **StringBuilder** is mutable and updates one buffer in place, making it much faster in loops and cutting **GC pressure**. The CLR also shares identical string literals via **string interning**, while `Span<char>` slices text with zero allocation.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **String immutability** — inability to modify text after object creation
@@ -645,7 +650,7 @@ StringBuilder manages memory as linked chunks of character arrays (m_ChunkChars)
 **Pass-by-reference** means ref, out, and in all pass managed pointers, differing in assignment and mutability rules.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Pass-by-reference** lets ref, out, and in transmit a managed pointer instead of copying a value. **ref** requires caller initialization and allows two-way read/write. **out** enforces **definite assignment**, requiring the callee to assign before returning. **in** passes a readonly reference, achieving **zero-copy for large structs** without allowing mutation. params accepts a variable argument list packed into an array. In my project, using in for coordinate structs improved mathematical calculation performance.
+**Pass-by-reference** lets `ref`, `out`, and `in` pass a variable's reference instead of copying it, so method changes affect the caller's variable. `ref` requires initialization before passing and allows reading and modifying. `out` needs no prior initialization, but enforces **definite assignment** inside the method. `in` means "pass by reference, but promise not to modify it"—giving **zero-copy for large structs**. `params` packs variable arguments into an array.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Pass-by-reference** — transmitting a managed pointer instead of copying
@@ -660,14 +665,14 @@ StringBuilder manages memory as linked chunks of character arrays (m_ChunkChars)
 
 **💻 Code**
 ```csharp
-// ❌ Bad: copies large struct on every call
-public decimal Calc(MatrixLarge data) => data.M11 * 2;
+// ✅ Good: ref (read/write), out (must assign), in (read-only), params
+void AddBonus(ref int score) => score += 10;       // Caller initializes
+void GetId(out int id) => id = 42;                 // Must assign inside
+decimal Tax(in MatrixLarge m) => m.Total * 0.18m;  // Zero-copy read-only
+int Sum(params int[] nums) => nums.Sum();          // Variable arguments
 
-// ✅ Good: passes readonly reference without copy
-public decimal Calc(in MatrixLarge data) => data.M11 * 2;
-
-// ✅ Good: out guarantees mandatory initialization
-public bool TryParse(string s, out int val) => int.TryParse(s, out val);
+// ❌ Bad: passing large struct by value copies all bytes
+decimal SlowTax(MatrixLarge m) => m.Total * 0.18m;
 ```
 
 **⚠️ Likely follow-up**
@@ -694,7 +699,7 @@ Under the hood, ref, out, and in compile to identical CLR managed pointers (T&).
 **Stack trace preservation** means bare `throw;` keeps the original call history, while `throw ex` resets it.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Stack trace preservation** is critical for debugging production issues. Bare **throw;** rethrows the current exception preserving the entire original call stack and line numbers. **throw ex** is an anti-pattern that resets the stack trace to the catch block, destroying origin information. Wrapping with a custom exception preserves root causes via **InnerException** chaining. In my project, eliminating throw ex reduced production incident investigation time significantly.
+In C#, `try-catch-finally` handles errors gracefully—catching specific exceptions before general `Exception`, while `finally` always runs for cleanup. For **stack trace preservation**, always use bare **throw;** to rethrow while keeping the original call history and line numbers. Using **throw ex** resets the stack trace to the catch block, hiding the root cause. Wrap domain errors in a custom exception using **InnerException chaining**.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Stack trace preservation** — retaining original call history and line numbers
@@ -743,7 +748,7 @@ The CLR writes stack frames into an internal field on Exception. Calling throw e
 **Interface contract** is a pure behavioral specification without state; an abstract class shares identity, fields, and constructors.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **interface contract** lists only what a class *can do*, allowing a class to implement many interfaces cleanly for DI and testing. An **abstract class** defines what a class *is*, allowing **single inheritance** with shared fields, state, and constructors. Even though C# 8 added **default interface methods**, interfaces still cannot hold instance fields. We use base classes for shared audit fields and interfaces for DI.
+An **interface contract** defines what a class must do—without instance fields—and a class can implement multiple interfaces for loose coupling and easy mocking. An **abstract class** cannot be instantiated directly, allows **single inheritance**, and can contain both abstract methods and concrete partial implementations with shared fields and constructors. Even with C# 8+ **default interface methods**, use abstract classes for shared base behavior and interfaces for contracts.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Interface contract** — pure behavioral specification without instance state
@@ -758,14 +763,16 @@ An interface is a driving license specifying skills; an abstract class is biolog
 
 **💻 Code**
 ```csharp
-// ❌ Bad: interface cannot hold instance state
-public interface IBadRepo {
-    // protected string _conn; // Compile error!
+// ✅ Interface: contract + C# 8+ default method (no instance fields)
+public interface INotifier {
+    void Send(string msg);
+    void LogAndSend(string msg) => Send($"[LOG] {msg}");
 }
-
-// ✅ Good: abstract class holds shared fields
+// ✅ Abstract class: shared fields, constructor, abstract + concrete methods
 public abstract class BaseRepo(string conn) {
-    protected readonly string _conn = conn;
+    protected readonly string _conn = conn; // ❌ Invalid in interface
+    public abstract Task SaveAsync();
+    public void Ping() => Console.WriteLine(_conn);
 }
 ```
 
@@ -793,7 +800,7 @@ Interface dispatch uses interface method tables [IMT] resolved via dynamic stubs
 **Boxing** means wrapping a stack value type into a heap object with a 16-byte header; unboxing extracts it back.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Boxing** converts a value type on the stack into a reference object on the managed heap, adding a 16-byte **object header** containing the method table pointer and sync block index. **Unboxing** verifies the type and copies the bits back onto the stack. Continuous boxing in hot loops creates short-lived allocations that trigger frequent GC pauses. **Generics** like `List<T>` eliminate boxing entirely at compile time. In my project, replacing ArrayList with generic List<int> eliminated millions of heap allocations.
+**Boxing** converts a value type like `int` to a reference type (`object`), wrapping it on the managed heap with a 16-byte **object header**. **Unboxing** extracts that value type back via explicit cast, throwing `InvalidCastException` if the type does not match. Boxing allocates heap memory and hurts performance in loops by triggering GC pauses. **Generics** like `List<int>` instead of `ArrayList` eliminate boxing completely.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Boxing** — converting stack value type into heap-allocated reference object
@@ -840,7 +847,7 @@ In Intermediate Language, boxing generates the box instruction. The runtime rese
 **Dynamic dispatch** means overriding resolves via the vtable at runtime, unlike compile-time overloading or shadowing.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Method overloading means multiple methods with the same name but different parameters, chosen at **compile-time**. Method overriding gives runtime polymorphism through **dynamic dispatch**: the CLR checks the **vtable** and runs the child class's `override` method. Method shadowing uses the `new` keyword to hide the base method without vtable dispatch, so calling via a base variable still runs the parent method.
+Method overloading is compile-time (static) polymorphism—multiple methods share a name with different parameters, resolved at compile time. Method overriding is runtime (dynamic) polymorphism using `virtual` and `override`—through **dynamic dispatch**, the CLR checks the **vtable** and runs the actual object's method. Method hiding (shadowing) uses `new` without polymorphism, so a base reference still calls the base method.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Compile-time vs runtime polymorphism** — overloading at compile, overriding at runtime
@@ -855,17 +862,16 @@ Overloading is a multi-socket power adapter; overriding is a new smartphone ring
 
 **💻 Code**
 ```csharp
-public class Base { public virtual string Name() => "Base"; }
-public class Bad : Base { public new string Name() => "New"; }
-public class Good : Base { public override string Name() => "Over"; }
+public class Base {
+    public virtual string Name() => "Base";
+    public int Add(int a, int b) => a + b;            // Overloading (compile-time)
+    public int Add(int a, int b, int c) => a + b + c;
+}
+public class Bad : Base { public new string Name() => "New"; }       // ❌ Shadowing
+public class Good : Base { public override string Name() => "Over"; } // ✅ Overriding
 
-// ❌ Shadowing hides polymorphism: prints "Base"
-Base b1 = new Bad();
-Console.WriteLine(b1.Name());
-
-// ✅ Overriding honors dynamic type: prints "Over"
-Base b2 = new Good();
-Console.WriteLine(b2.Name());
+Base b1 = new Bad();  Console.WriteLine(b1.Name()); // Prints "Base"
+Base b2 = new Good(); Console.WriteLine(b2.Name()); // Prints "Over"
 ```
 
 **⚠️ Likely follow-up**
@@ -891,7 +897,7 @@ The compiler emits callvirt for virtual methods. At runtime, the CLR dereference
 **Compile-time constant** means a value baked into callers' IL; readonly and static readonly evaluate at runtime.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **compile-time constant** (`const`) is baked straight into every caller's compiled DLL via **IL inlining**, so changing it requires rebuilding all caller projects. A **readonly** field can be set only at declaration or inside the class constructor. A **static readonly** field is evaluated at runtime once per app startup in the **static constructor (.cctor)**. For shared configs across DLLs, always prefer `static readonly` over `const`.
+Both `const` and `readonly` prevent changes after initialization. A **compile-time constant** (`const`) must be known at compile time, is implicitly `static`, and gets copied into callers via **IL inlining**—requiring rebuilds on change. A **readonly** field is assigned once at declaration or inside the constructor at runtime. A **static readonly** field initializes once per app in the **static constructor (.cctor)**, making it safer across assemblies.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Compile-time constant** — value baked into callers' IL requiring rebuild on change
@@ -906,12 +912,14 @@ const is a permanent birthmark in DNA; readonly is a passport number given at bi
 
 **💻 Code**
 ```csharp
-// ❌ Bad: inlines across DLL boundaries
-public const string ApiUrl = "https://v1.api.com";
-
-// ✅ Good: evaluated safely at runtime
-public static readonly string SafeUrl = 
-    Environment.GetEnvironmentVariable("API_URL") ?? "https://api.com";
+public class AppSettings {
+    // ❌ Bad across DLLs: compile-time const inlines into callers
+    public const string ApiUrl = "https://v1.api.com";
+    // ✅ Good: readonly set in constructor; static readonly set once at startup
+    public readonly DateTime CreatedAt = DateTime.UtcNow;
+    public static readonly string SafeUrl =
+        Environment.GetEnvironmentVariable("API_URL") ?? "https://api.com";
+}
 ```
 
 **⚠️ Likely follow-up**
@@ -937,7 +945,7 @@ The compiler replaces const with ldc.i4 or ldstr instructions in calling code. I
 **Captive dependency** means a Singleton traps a Scoped service, causing memory leaks and thread-safety crashes.
 
 **🗣️ Spoken answer (30–45 seconds)**
-ASP.NET Core supports three DI lifetimes: **Transient** creates fresh instances every injection, **Scoped** creates one per HTTP request, and **Singleton** lives application-wide. A **captive dependency** occurs when a Singleton injects a Scoped service like DbContext, trapping it forever and causing memory leaks and multithreaded crashes. Using **IServiceScopeFactory** to create manual child scopes resolves this safely. In my project, the **root container** was leaking Scoped services until we added ValidateScopes in development mode.
+ASP.NET Core has three DI lifetimes: **Transient** (new every time), **Scoped** (one instance per HTTP request, created at request start and disposed when it ends—even if worker threads are reused), and **Singleton** (one instance app-wide). A **captive dependency** occurs when a Singleton injects a Scoped service like `DbContext`, sharing it across requests and crashing. Fix it with **IServiceScopeFactory** to create manual scopes, and enable `ValidateScopes`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Transient lifetime** — new service instance on every injection call
@@ -988,7 +996,7 @@ The container maintains dictionary tables of service descriptors. Resolving a sc
 **RequestDelegate** is the raw HTTP pipeline delegate; Action Filters run inside MVC with access to ActionExecutingContext.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**RequestDelegate** (`Func<HttpContext, Task>`) runs in the outer HTTP pipeline on raw requests before MVC even starts. Once `UseRouting` runs, middleware crosses the **endpoint routing boundary** and can see route attributes. **Action filters** run inside MVC and get an **ActionExecutingContext** with controller arguments and `ModelState`. Middleware never sees `ModelState` or action parameters. Moving auth to middleware protects static files and APIs together.
+Requests flow in order: Middleware → Authorization Filter → Resource Filter → **Action filter** → Controller Action → Result Filter → Middleware (with Exception Filters catching unhandled errors). **RequestDelegate** (`Func<HttpContext, Task>`) middleware runs on raw **HttpContext** and crosses the **endpoint routing boundary** after `UseRouting`, but never sees `ModelState` or controller arguments. Action filters run inside MVC with **ActionExecutingContext**, making them ideal for parameter validation and action logging.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **RequestDelegate** — Func<HttpContext, Task> processing web requests
@@ -1042,7 +1050,7 @@ UseRouting matches incoming URLs to endpoints, populating Endpoint metadata on H
 **ProblemDetails (RFC 7807)** is a standard error response format; global middleware maps unhandled exceptions into it.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Global exception middleware wraps the request pipeline in a `try-catch` and turns crashes into **ProblemDetails (RFC 7807)**—a clean, standard JSON error format. It logs the request's **TraceIdentifier** so engineers can find the exact crash in logs. Before writing JSON, it checks `Response.HasStarted` and hides stack traces to prevent **information disclosure** to users. Mapping domain errors to status codes gave clients consistent responses.
+A custom middleware class accepts `RequestDelegate _next` in its constructor and defines `InvokeAsync(HttpContext ctx)`, calling `await _next(ctx)` to run the next step. Wrapping `await _next(ctx)` in a `try-catch` lets you handle crashes globally and return **ProblemDetails (RFC 7807)** JSON. Log the **TraceIdentifier**, check `Response.HasStarted` before writing, and hide stack traces to prevent **information disclosure** to clients.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ProblemDetails (RFC 7807)** — standard machine-readable HTTP error response
@@ -1097,7 +1105,7 @@ If an exception occurs after HttpResponse.HasStarted flips to true, the response
 **ClaimsPrincipal** is the identity object populated from a validated JWT bearer token on HttpContext.User.
 
 **🗣️ Spoken answer (30–45 seconds)**
-JWT authentication validates a **Bearer token** (a signed header.payload.signature) and populates a **ClaimsPrincipal** on HttpContext.User containing the user's claims and roles. Middleware verifies signature, issuer, audience, and expiration. By default, token validation permits five minutes of **ClockSkew** tolerance for clock drift. Setting ClockSkew to zero prevents expired token acceptance. In my project, enforcing zero ClockSkew with symmetric key validation tightened our API security posture.
+A JWT has three parts separated by dots: `Header.Payload.Signature`—Header states the algorithm, Payload holds user claims, and Signature verifies integrity with a secret or public key. In ASP.NET Core, `AddJwtBearer` validates the **Bearer token** signature, issuer, audience, and expiry, then populates **ClaimsPrincipal** on `HttpContext.User`. Because validation permits five minutes of **ClockSkew** by default, set `ClockSkew = TimeSpan.Zero` to reject expired tokens immediately.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ClaimsPrincipal** — identity object on HttpContext containing user claims
@@ -1214,15 +1222,16 @@ Eager loading is a full lunch platter served at once; lazy loading is a forgetfu
 
 **💻 Code**
 ```csharp
-// ❌ Bad: lazy loading triggers N+1 queries
+// ❌ Bad: lazy loading triggers N+1 queries inside loops
 var users = await db.Users.ToListAsync();
 foreach (var u in users) Console.WriteLine(u.Orders.Count);
 
-// ✅ Good: eager loading in single SQL query
-var safeUsers = await db.Users
-    .Include(u => u.Orders)
-    .AsNoTracking()
-    .ToListAsync();
+// ✅ Good: Eager loading (single JOIN or AsSplitQuery)
+var eager = await db.Users.Include(u => u.Orders).AsSplitQuery().ToListAsync();
+
+// ✅ Good: Explicit loading loads child rows only when needed
+var user = await db.Users.FindAsync(id);
+if (user?.IsVip == true) await db.Entry(user).Collection(u => u.Orders).LoadAsync();
 ```
 
 **⚠️ Likely follow-up**
@@ -1298,7 +1307,7 @@ DbSet.Find examines the ChangeTracker state manager entries for matching entity 
 **ChangeTracker** is EF Core's engine monitoring entity modifications; AsNoTracking disables it for read-only query speed.
 
 **🗣️ Spoken answer (30–45 seconds)**
-By default, EF Core's **ChangeTracker** uses **snapshot cloning**—keeping extra copies of every loaded row in memory so it can detect edits on `SaveChanges()`. Adding **AsNoTracking** turns off tracking for a fast **read-only optimization**, cutting RAM usage and GC work dramatically. Just remember you cannot call `SaveChanges()` on untracked objects. Adding `AsNoTracking` to reporting endpoints cut query memory by over 40%.
+By default, EF Core's **ChangeTracker** keeps extra copies of every loaded row (**snapshot cloning**) so it can detect edits on `SaveChanges()`. Adding **AsNoTracking** skips those copies for a fast **read-only optimization**, saving RAM and GC work. You just cannot call `SaveChanges()` on untracked entities, and adding it to reports cut query memory over 40%.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ChangeTracker** — EF Core engine monitoring entity modifications and relationships
@@ -1346,7 +1355,7 @@ Tracked entities create an InternalEntityEntry binding to the StateManager. This
 **Non-blocking I/O** means async/await yields the thread instead of spawning a new one; IOCP delivers completion.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Async/await does not spawn background threads for network or disk I/O. When `await` hits slow I/O, **IAsyncStateMachine** pauses the method and uses **thread yielding** to free the worker thread back to the pool. The OS waits silently using **I/O Completion Ports (IOCP)**. When bytes arrive, a **hardware interrupt** wakes the port and a pool thread finishes the method.
+If I'm waiting for an external resource like a database, file, or API, I use `async`/`await`—it creates zero background threads, using **thread yielding** while **I/O Completion Ports (IOCP)** await a **hardware interrupt**. If my app has heavy CPU work like image processing, PDF generation, or compression, I use `Task.Run()` to move that work to a ThreadPool thread. If a method just forwards an async call, I return the `Task` directly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Thread yielding** — returning worker threads to the pool during I/O
@@ -1361,13 +1370,14 @@ Ordering food at a counter: you take a token and sit down while the chef cooks; 
 
 **💻 Code**
 ```csharp
-// ❌ Bad: holds worker thread idle during I/O
-var task = client.GetStringAsync(url);
-var result = task.Result;
+// ❌ Bad: Task.Run for network I/O wastes a ThreadPool thread
+var data = await Task.Run(() => client.GetStringAsync(url));
 
-// ✅ Good: releases worker thread back to pool
-var safeResult = await client.GetStringAsync(url);
-return safeResult;
+// ✅ Good: pure async/await for DB/HTTP I/O (zero extra threads)
+var json = await client.GetStringAsync(url);
+
+// ✅ Good: Task.Run only for heavy CPU-bound work (PDF/image processing)
+var pdfBytes = await Task.Run(() => GenerateHeavyPdfReport(json));
 ```
 
 **⚠️ Likely follow-up**
@@ -1393,7 +1403,7 @@ The device driver initiates direct memory access [DMA]. When the network card fi
 **SemaphoreSlim.WaitAsync** is an async-safe synchronization primitive, unlike lock which requires thread affinity (CS1996).
 
 **🗣️ Spoken answer (30–45 seconds)**
-The C# lock statement enforces **thread affinity** using Monitor.Enter—the same thread must enter and exit. Because await can resume on a different pool thread, using await inside lock triggers **compiler error CS1996**. **SemaphoreSlim.WaitAsync** acquires a synchronization slot asynchronously without blocking threads and can be released from any resuming thread in a finally block. In my project, SemaphoreSlim safely serialized token refresh calls across concurrent async requests.
+C#'s `lock` is syntactic sugar over **Monitor.Enter / Exit** inside a `try-finally` block, which enforces **thread affinity**—the exact same thread must acquire and release it. Because `await` can resume on another ThreadPool thread, putting `await` inside `lock` causes **compiler error CS1996**. Use `Monitor` directly only for timeouts (`TryEnter`) or `Wait`/`Pulse` in sync code; for async methods, use **SemaphoreSlim.WaitAsync()** with `Release()` in `finally`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **SemaphoreSlim.WaitAsync** — async-safe synchronization without blocking threads
@@ -1443,7 +1453,7 @@ SemaphoreSlim.WaitAsync returns a completed task if the count is above zero. If 
 **Clustered index** is a B-tree whose leaf nodes are the actual data pages, defining the table's physical row order.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **clustered index** is a B-tree whose bottom level holds the actual table rows in physical order, so a table gets only one. A **non-clustered index** is a separate sorted lookup index holding pointers to those rows. When it lacks a `SELECT` column, SQL does slow **key lookups** back to the table. Adding those columns with `INCLUDE` creates a **covering index** and removes lookups.
+Only one **clustered index** is allowed per table because the clustered index *is* the table—its **B-tree leaf nodes** hold the actual data rows in physical sorted order, making range queries fast. A **non-clustered index** is a separate sorted structure holding pointers back to the table, and a table can have many. When it lacks a `SELECT` column, SQL does slow **key lookups**; adding missing columns with `INCLUDE` creates a **covering index** and removes lookups.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Clustered index** — B-tree whose leaf level is the actual data pages
@@ -1458,12 +1468,14 @@ A clustered index is a phone directory sorted alphabetically; a non-clustered in
 
 **💻 Code**
 ```sql
--- ❌ Bad: triggers expensive key lookups
+-- ✅ Clustered Index: IS the physical table order (one per table)
+CREATE TABLE Orders (OrderId INT PRIMARY KEY CLUSTERED, CustomerId INT, TotalAmount DECIMAL(18,2));
+
+-- ❌ Non-Clustered without INCLUDE: causes expensive key lookups
 CREATE NONCLUSTERED INDEX IX_Cust ON Orders(CustomerId);
 
--- ✅ Good: covering index eliminates key lookups
-CREATE NONCLUSTERED INDEX IX_Cust_Cover ON Orders(CustomerId)
-INCLUDE (OrderDate, TotalAmount);
+-- ✅ Good: Covering Non-Clustered Index eliminates key lookups
+CREATE NONCLUSTERED INDEX IX_Cust_Cover ON Orders(CustomerId) INCLUDE (TotalAmount);
 ```
 
 **⚠️ Likely follow-up**
@@ -1490,7 +1502,7 @@ Clustered index leaf nodes are actual eight-kilobyte data pages linked in a doub
 **DENSE_RANK()** is a window function assigning contiguous ranks without gaps, ideal for Nth-highest queries inside a CTE.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**DENSE_RANK()** is a **window function** that ranks rows cleanly without gaps on ties—`1, 2, 2, 3`—unlike `RANK()`, which skips numbers (`1, 2, 2, 4`). Putting `DENSE_RANK()` inside a **Common Table Expression (CTE)** lets you filter `WHERE Rnk = N` cleanly for any Nth highest salary. Subqueries work for 2nd highest, but break down for 5th or 10th.
+For a quick 2nd highest salary, you can use `WHERE Salary < (SELECT MAX(Salary) FROM Employees)` or `ORDER BY Salary DESC` with **OFFSET-FETCH**. For any Nth highest salary, **DENSE_RANK()** is the cleanest **window function** because it ranks tied rows without gaps—`1, 2, 2, 3`—unlike `RANK()` (`1, 2, 2, 4`). Wrapping `DENSE_RANK()` inside a **Common Table Expression (CTE)** lets you filter `WHERE Rnk = N` reliably.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **DENSE_RANK()** — window function assigning contiguous ranks without skipping on ties
@@ -1539,7 +1551,7 @@ SQL Server evaluates window ranking functions during the SELECT logical query ph
 **Page extent deallocation** means TRUNCATE releases whole data pages with minimal logging, unlike row-by-row DELETE.
 
 **🗣️ Spoken answer (30–45 seconds)**
-`DELETE` removes rows one by one, logging every row and firing triggers. `TRUNCATE` clears the whole table via **page extent deallocation**—freeing whole 8 KB pages with **minimal logging** so it finishes in milliseconds. It also does an **identity seed reset** back to the start value, and still rolls back safely inside a transaction. `DROP` deletes the entire table definition and data.
+`DELETE` is a DML command that removes rows matching `WHERE`, logs each row so it can roll back, and fires triggers. `TRUNCATE` is a DDL command that wipes all rows while keeping the table structure—freeing whole 8 KB pages (**page extent deallocation**) with **minimal logging** so it's instant, doing an **identity seed reset**, and still rolling back in a transaction. `DROP` deletes the entire table.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Page extent deallocation** — releasing whole data pages, not individual rows
@@ -1554,14 +1566,16 @@ DELETE is using a pencil eraser word by word; TRUNCATE unclips all pages from th
 
 **💻 Code**
 ```sql
--- ❌ Slow: logs every row deletion individually
-DELETE FROM StagingData;
+-- ❌ Slow for full wipe: DELETE logs each row and fires triggers
+DELETE FROM StagingData WHERE Status = 'Old';
 
--- ✅ Fast: page deallocation with rollback support
+-- ✅ Fast wipe (keeps table structure, resets identity, rollback-safe in tx)
 BEGIN TRANSACTION;
 TRUNCATE TABLE StagingData;
--- If needed, can safely roll back:
 ROLLBACK TRANSACTION;
+
+-- ⚠️ Removes entire table structure and data permanently
+DROP TABLE StagingData;
 ```
 
 **⚠️ Likely follow-up**
@@ -1589,7 +1603,7 @@ TRUNCATE modifies page allocation maps [IAM and PFS pages] directly. It marks al
 **UNION ALL** means concatenating result sets directly without the distinct-sort overhead that UNION adds.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**UNION ALL** stacks query results together right away without checking for duplicates or sorting. `UNION` removes duplicates by running a **Distinct Sort**, which needs extra workspace memory. If that memory runs out, SQL writes sort data to disk—a slow **TempDB spill**. Always use `UNION ALL` unless you truly need duplicate rows removed. Switching to `UNION ALL` cut heavy report memory grants.
+Both combine result sets from two or more `SELECT` queries with matching columns. **UNION ALL** includes all rows—including duplicates—so it is much faster without extra work. `UNION` removes duplicate rows by running a **Distinct Sort**, which takes extra memory and can trigger a slow **TempDB spill** to disk on large sets. Always use `UNION ALL` unless you explicitly need unique rows.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **UNION ALL** — concatenates multiple query result sets without removing duplicates
@@ -1637,7 +1651,7 @@ The query optimizer estimates distinct row cardinality. If the requested memory 
 **Primary key constraint** is a non-nullable unique identifier defaulting to clustered; a Unique Key allows one NULL.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **primary key constraint** uniquely identifies every row, blocks all NULLs, and creates a clustered index by default—one per table. A **unique key constraint** also prevents duplicate values, creates a non-clustered index by default, and lets you have multiple per table. In SQL Server, unique keys follow the **single null rule**, allowing at most one NULL value in that column.
+Both ensure unique values in a column. A **primary key constraint** uniquely identifies each row, blocks `NULL` values, and creates a clustered index by default (one per table). A **unique key constraint** prevents duplicates, defaults to non-clustered, and allows multiple per table. In SQL Server, a unique key allows at most one `NULL` (**single null rule**).
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Primary key constraint** — entity identifier disallowing nulls, defaults clustered
@@ -1687,7 +1701,7 @@ Under the hood, SQL Server enforces both constraints via unique indexes. A Prima
 **Stored procedure** is a precompiled routine executing DML and transactions; a UDF is side-effect-free and composable in queries.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Stored procedures** can edit tables, manage `BEGIN`/`COMMIT` transactions, and return multiple result sets, though you cannot use them inside `SELECT`. A **User-Defined Function (UDF)** cannot edit table data and works inside queries. Scalar UDFs often run **RBAR** (slow row-by-row execution). Using an **Inline Table-Valued Function (iTVF)** lets SQL fold the logic straight into the query plan for fast set-based execution.
+A **stored procedure** is a precompiled collection of SQL statements that can modify data (DML), control `BEGIN`/`COMMIT` transactions, accept input/output parameters, and return result sets—though it cannot be used inside `SELECT`. A **User-Defined Function (UDF)** returns a single value or table, works inside `SELECT` queries, and cannot modify table data. Scalar UDFs suffer from **RBAR** row-by-row overhead, so prefer an **Inline Table-Valued Function (iTVF)** for set-based speed.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Stored procedure** — precompiled routine executing DML and transactions
@@ -1702,14 +1716,18 @@ A stored procedure is a factory assembly robot modifying parts; a function is a 
 
 **💻 Code**
 ```sql
--- ❌ Bad: scalar UDF causes RBAR execution
+-- ✅ Stored Procedure: can modify data & manage transactions (not usable in SELECT)
+CREATE PROCEDURE dbo.sp_CloseOrder @OrderId INT AS
+BEGIN
+    UPDATE Orders SET Status = 'Closed' WHERE Id = @OrderId;
+END;
+
+-- ❌ Scalar UDF: causes slow row-by-row (RBAR) execution in SELECT
 -- SELECT Id, dbo.fn_CalcTax(Salary) FROM Employees;
 
--- ✅ Good: inline TVF expands into query plan
+-- ✅ Inline TVF: usable in SELECT and expands cleanly into query plan
 CREATE FUNCTION dbo.fn_GetDeptEmps(@DeptId INT)
-RETURNS TABLE AS RETURN (
-    SELECT Id, Name, Salary FROM Employees WHERE DeptId = @DeptId
-);
+RETURNS TABLE AS RETURN (SELECT Id, Name, Salary FROM Employees WHERE DeptId = @DeptId);
 ```
 
 **⚠️ Likely follow-up**
@@ -1736,7 +1754,7 @@ Scalar UDFs invoke the expression evaluator once per processed row, switching co
 **Atomicity** means all operations succeed or all roll back; ACID also guarantees consistency, isolation, and durability.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Atomicity** ensures that debiting Account A and crediting Account B succeed together or roll back completely—no partial state. **Consistency** enforces schema rules like non-negative balance constraints. **Isolation** prevents concurrent users from seeing intermediate balances during execution. Durability flushes committed changes via the **write-ahead log** (WAL) to disk before data pages update. In my project, explicit transaction scopes guaranteed zero discrepancies during payment gateway callbacks.
+**Atomicity** is all-or-nothing: transferring money from Account A to B means if debit succeeds and credit fails, the whole transaction rolls back. **Consistency** keeps the database in a valid state before and after, enforcing schema constraints. **Isolation** ensures concurrent transactions don't interfere—like two users booking the last ticket. **Durability** guarantees committed data survives crashes or power failure via the **write-ahead log (WAL)**.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Atomicity** — all operations succeed or all roll back completely

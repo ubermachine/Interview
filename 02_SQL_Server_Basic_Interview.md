@@ -76,7 +76,7 @@ SQL Server interviews test three practical questions: **how your data sits on di
 **Clustered index** means the table's physical row order stored as a B-tree, one per table.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **clustered index** sorts and stores the actual table rows in a B-tree—so each table gets only one. A **non-clustered index** is a separate lookup tree storing sorted keys plus pointers back to those rows. If it misses a `SELECT` column, SQL does an extra key lookup. Adding missing columns with a **covering index** (`INCLUDE`) stops key lookups completely. Using a sequential ID clustered key also prevents page splits.
+Only one **clustered index** is allowed per table because the clustered index *is* the table—it stores the actual data rows in physical sorted order as a B-tree, making range queries fast. A **non-clustered index** is a separate sorted lookup structure holding keys and pointers back to rows, and a table can have many. If it misses a `SELECT` column, SQL does an extra key lookup; adding **covering index** `INCLUDE` columns stops lookups.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Clustered index** — table's physical row order stored as a B-tree
@@ -91,12 +91,14 @@ A clustered index is like a phone book sorted alphabetically. A non-clustered in
 
 **💻 Code**
 ```sql
--- ❌ Secondary lookup needed for unindexed column
+-- ✅ Clustered Index: IS the table's physical order (1 per table)
+CREATE TABLE dbo.Orders (OrderId INT PRIMARY KEY CLUSTERED, CustomerId INT, OrderDate DATE, TotalAmount DECIMAL(18,2));
+
+-- ❌ Non-Clustered without INCLUDE forces a Key Lookup per row
 SELECT OrderDate, TotalAmount FROM dbo.Orders WHERE CustomerId = 42;
 
--- ✅ Covering index avoids base table lookup
-CREATE NONCLUSTERED INDEX IX_Orders_Cust ON dbo.Orders(CustomerId)
-INCLUDE (OrderDate, TotalAmount);
+-- ✅ Covering Non-Clustered Index eliminates Key Lookups
+CREATE NONCLUSTERED INDEX IX_Orders_Cust ON dbo.Orders(CustomerId) INCLUDE (OrderDate, TotalAmount);
 ```
 
 **⚠️ Likely follow-up**
@@ -124,7 +126,7 @@ Leaf pages in a clustered index are linked by a doubly-linked list. Non-clustere
 **DENSE_RANK** is a window function assigning sequential ranks without skipping numbers when duplicate values occur.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** gives you a clean, readable temporary result set inside one query. Inside it, **DENSE_RANK** is a **window function** that ranks rows across `ORDER BY Salary DESC` without leaving gaps on ties—giving `1, 2, 2, 3`. Unlike `RANK`, which skips numbers after ties (`1, 2, 2, 4`), `DENSE_RANK` stays continuous. Filtering `WHERE Rnk = 2` on the CTE always finds the true 2nd highest salary, even with tied top pay.
+For the 2nd highest salary, a subquery like `WHERE Salary < (SELECT MAX(Salary) FROM Employee)` or `ORDER BY ... OFFSET` works well. For any Nth highest salary, put **DENSE_RANK** inside a **CTE** (a clean temporary named result set). **DENSE_RANK** is a **window function** that ranks tied rows without gaps (`1, 2, 2, 3`), unlike `RANK`, which skips numbers (`1, 2, 2, 4`). Filtering `WHERE Rnk = N` always handles ties cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **DENSE_RANK** — window function assigning consecutive ranks without gap numbers
@@ -174,7 +176,7 @@ DENSE_RANK evaluates over the window specification using a Segment and Sequence 
 **TRUNCATE** is a DDL command that deallocates entire pages with minimal logging and resets identity seeds.
 
 **🗣️ Spoken answer (30–45 seconds)**
-`DELETE` removes rows one by one, logs every deleted row, fires triggers, and keeps the identity counter unchanged. `TRUNCATE` clears the whole table in milliseconds via **page extent deallocation**, freeing whole 64 KB blocks with **minimal logging**. It resets the identity seed back to the start and can still roll back inside a transaction. `DROP` deletes the entire table structure and data permanently.
+`DELETE` is a DML command that removes rows matching a `WHERE` condition, logs every row so it can roll back, and fires triggers. `TRUNCATE` is a DDL command that removes all rows while keeping the table structure, freeing 64 KB extents via **page extent deallocation** and **minimal logging** so it is much faster—and it resets the identity seed (still rolling back inside a transaction). `DROP` removes the entire table structure and data.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **TRUNCATE** — DDL command deallocating pages with minimal log overhead
@@ -189,11 +191,14 @@ DELETE is erasing individual lines with an eraser. TRUNCATE is ripping out noteb
 
 **💻 Code**
 ```sql
--- ❌ Slow row-by-row deletion causing log bloat
-DELETE FROM dbo.StagingOrders;
+-- ❌ Slow for deleting all rows: logs every row & fires triggers
+DELETE FROM dbo.StagingOrders WHERE CreatedAt < '2026-01-01';
 
--- ✅ Fast page deallocation with minimal logging
+-- ✅ Fast wipe: deallocates pages, resets identity, keeps table structure
 TRUNCATE TABLE dbo.StagingOrders;
+
+-- ⚠️ Removes the entire table structure and data permanently
+DROP TABLE dbo.StagingOrders;
 ```
 
 **⚠️ Likely follow-up**
@@ -221,7 +226,7 @@ TRUNCATE deallocates extents by updating Index Allocation Map (IAM) and Page Fre
 **UNION ALL** is a set operator that concatenates result sets directly without sorting or duplicate removal.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**UNION ALL** is a **set operator** that simply stacks two query results together without sorting or checking duplicates. `UNION` removes duplicates by running a **distinct sort** across all rows. If the query runs out of workspace RAM, that sort triggers a **TempDB spill**, writing temporary data to disk and slowing everything down. Always prefer `UNION ALL` unless you must remove duplicates. Switching to `UNION ALL` cut our report runtime from twelve seconds to under one.
+Both are **set operators** that combine result sets from `SELECT` queries. **UNION ALL** includes all rows from each query—including duplicates—so it is much faster without extra sorting. `UNION` removes duplicate rows by running a **distinct sort**, which takes extra memory and can cause a slow **TempDB spill** to disk if workspace RAM runs out. Always use `UNION ALL` unless you explicitly need duplicates removed.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **UNION ALL** — set operator combining result sets without deduplication sorting
@@ -272,7 +277,7 @@ UNION uses either a Sort (Distinct Sort) or Aggregate (Hash Aggregate) physical 
 **Primary Key** is an entity integrity constraint that uniquely identifies rows and strictly rejects all NULLs.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Primary Key** enforces **entity integrity**, giving each row a unique, non-null ID. By default, SQL Server creates a **clustered index** on it, so a table gets only one Primary Key. A Unique Key also blocks duplicate values, yet SQL Server allows one `NULL` value in it and defaults to non-clustered. You can add multiple Unique Keys per table, like `Email` or `Phone`.
+Both ensure unique values in a column. A **Primary Key** enforces **entity integrity**—uniquely identifying every row, blocking `NULL`s, and creating a **clustered index** by default (one per table). A Unique Key prevents duplicates, defaults to non-clustered so you can have many per table (like `Email` or `Phone`), and allows one `NULL` in SQL Server.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Primary Key** — constraint uniquely identifying rows while rejecting all NULL values
@@ -287,13 +292,14 @@ A primary key is like an employee badge number that everyone must have. A unique
 
 **💻 Code**
 ```sql
--- ❌ Allowing multiple NULL values in standard unique constraint
-CREATE TABLE dbo.OldAccounts ( AccId INT UNIQUE );
-
--- ✅ Filtered unique index allowing multiple NULL values
-CREATE TABLE dbo.Accounts ( AccId INT NULL );
-CREATE UNIQUE NONCLUSTERED INDEX UQ_AccId_NotNull 
-ON dbo.Accounts(AccId) WHERE AccId IS NOT NULL;
+-- ✅ Primary Key (no NULLs, clustered) vs Unique Key (allows 1 NULL in SQL Server)
+CREATE TABLE dbo.Users (
+    UserId INT PRIMARY KEY,                 -- Clustered, NOT NULL
+    Email VARCHAR(150) NOT NULL UNIQUE,     -- Non-clustered unique
+    PassportNo VARCHAR(20) NULL             -- ❌ Standard UNIQUE allows only 1 NULL
+);
+-- ✅ Filtered Unique Index allows multiple NULLs while enforcing uniqueness
+CREATE UNIQUE NONCLUSTERED INDEX UQ_Passport_NotNull ON dbo.Users(PassportNo) WHERE PassportNo IS NOT NULL;
 ```
 
 **⚠️ Likely follow-up**
@@ -321,7 +327,7 @@ ANSI SQL standards allow multiple NULL values in unique constraints, but SQL Ser
 **Stored procedure** is a precompiled procedural block that can modify data, manage transactions, and return multiple results.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **stored procedure** can update tables, run `BEGIN`/`COMMIT` transactions, and return multiple result sets, though you cannot call it inside a `SELECT`. A user-defined function works inside queries, yet must stay **side-effect-free**—no table edits allowed. Scalar functions often run slowly row-by-row (**RBAR**). Instead, use an **inline Table-Valued Function (iTVF)**, which SQL merges straight into the main query plan for fast set-based execution.
+A **stored procedure** is a precompiled collection of SQL statements that can modify data, accept input/output parameters, control `BEGIN`/`COMMIT` transactions, and return multiple result sets—but cannot be used inside `SELECT`. A function returns a single value or table, works inside `SELECT`, and must be **side-effect-free**. Scalar functions often run slowly row-by-row (**RBAR**), so prefer an **inline Table-Valued Function (iTVF)** that folds into the query plan.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Stored procedure** — precompiled procedural block modifying data and controlling transactions
@@ -336,11 +342,14 @@ A stored procedure is an automated factory that modifies materials and produces 
 
 **💻 Code**
 ```sql
--- ❌ Scalar UDF forcing row-by-row execution
-CREATE FUNCTION dbo.GetDiscount_Slow(@Amt DECIMAL(18,2))
-RETURNS DECIMAL(18,2) AS BEGIN RETURN (@Amt * 0.10); END;
-
--- ✅ Inline table-valued function expanding directly into plan
+-- ✅ Stored Procedure: modifies data & controls transactions (not usable in SELECT)
+CREATE PROCEDURE dbo.usp_ApplyDiscount @OrderId INT AS
+BEGIN
+    UPDATE dbo.Orders SET TotalAmount *= 0.90 WHERE OrderId = @OrderId;
+END;
+-- ❌ Scalar UDF causes slow RBAR execution inside SELECT
+-- SELECT dbo.GetDiscount_Slow(TotalAmount) FROM dbo.Orders;
+-- ✅ Inline TVF expands into the main query plan for fast set-based execution
 CREATE FUNCTION dbo.GetDiscount_Fast(@Amt DECIMAL(18,2))
 RETURNS TABLE AS RETURN (SELECT (@Amt * 0.10) AS Discount);
 ```
@@ -370,7 +379,7 @@ Scalar UDFs historically forced row-by-row iteration (RBAR) and blocked parallel
 **Three-valued logic** means SQL Server evaluates NULL comparisons to UNKNOWN, so NULL values never join with each other.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Joins match rows between tables using a **relational equality predicate** like `o.CustomerId = c.Id`. Under SQL's **three-valued logic**, comparing anything to `NULL` gives `UNKNOWN`—never `TRUE`. So `NULL = NULL` fails, and an `INNER JOIN` drops rows with `NULL` keys. An **outer join** (`LEFT JOIN`) keeps unmatched left rows by filling missing right columns with `NULL`. We use `COALESCE` or `IS NULL` checks when nulls must match.
+`INNER JOIN` returns matching rows from both tables using a **relational equality predicate** (`a.Id = b.Id`). An **outer join** keeps unmatched rows with `NULL`s: `LEFT JOIN` keeps all left rows, `RIGHT JOIN` all right rows, `FULL JOIN` both, and `CROSS JOIN` gives every pair. Under **three-valued logic**, `NULL = NULL` is `UNKNOWN`, so `NULL`s never match unless you use `COALESCE` or `IS NULL`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Three-valued logic** — boolean evaluation where NULL comparisons yield UNKNOWN status
@@ -385,13 +394,14 @@ Joining on NULL is like matching two envelopes with missing addresses. The post 
 
 **💻 Code**
 ```sql
--- ❌ Direct NULL comparison drops rows in join
-SELECT a.AccId, b.Status FROM dbo.TableA a 
-INNER JOIN dbo.TableB b ON a.Code = b.Code;
+-- ❌ INNER JOIN drops rows when join key is NULL (NULL = NULL is UNKNOWN)
+SELECT a.AccId, b.Status FROM dbo.TableA a INNER JOIN dbo.TableB b ON a.Code = b.Code;
 
--- ✅ Explicit handling ensures matching for missing codes
-SELECT a.AccId, b.Status FROM dbo.TableA a 
-INNER JOIN dbo.TableB b ON ISNULL(a.Code, '') = ISNULL(b.Code, '');
+-- ✅ LEFT JOIN keeps all left rows (NULLs for unmatched right columns)
+SELECT a.AccId, b.Status FROM dbo.TableA a LEFT JOIN dbo.TableB b ON a.Code = b.Code;
+
+-- ✅ Explicit COALESCE when NULL keys must intentionally match
+SELECT a.AccId, b.Status FROM dbo.TableA a INNER JOIN dbo.TableB b ON COALESCE(a.Code, '') = COALESCE(b.Code, '');
 ```
 
 **⚠️ Likely follow-up**
@@ -419,7 +429,7 @@ SQL Server join evaluation adheres to ANSI SQL-92 standards. When ANSI_NULLS is 
 **ROW_NUMBER** is a window function assigning sequential integers to rows partitioned by duplicate business keys.
 
 **🗣️ Spoken answer (30–45 seconds)**
-To remove duplicate rows while keeping one original copy, use the **ROW_NUMBER** **window function** inside a CTE. Group duplicates with **PARTITION BY** on the key (like `Email`) and `ORDER BY Id ASC` so the oldest row gets `1` and duplicates get `2, 3, ...`. Then run `DELETE FROM CTE WHERE RowNum > 1`. On huge tables, loop `DELETE TOP (5000)` to avoid log bloat.
+You can find duplicate values using `GROUP BY ColumnName HAVING COUNT(*) > 1`. To delete duplicates while keeping the lowest ID, wrap the **ROW_NUMBER** **window function** inside a CTE using **PARTITION BY** on the duplicate columns and `ORDER BY Id ASC`—giving `1` to the original row and `2, 3, ...` to duplicates. Then run `DELETE FROM CTE WHERE RowNum > 1` (chunking `TOP (5000)` on large tables).
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ROW_NUMBER** — window function assigning sequential incrementing numbers to rows
@@ -470,7 +480,7 @@ A CTE update or delete operates directly on the underlying base table. The optim
 **ACID** means atomicity, consistency, isolation, and durability, guaranteeing reliability for all database transactions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**ACID** guarantees transactional integrity across relational databases. **Atomicity** means an all-or-nothing guarantee where all operations succeed or the entire transaction rolls back. Consistency maintains schema rules and constraints. An **isolation level** controls how much concurrent transactions see of each other's uncommitted modifications. **Write-ahead logging** is a durability mechanism where transaction log records flush to disk before dirty data pages commit to storage. In my project, wrapping account debits and credits in atomic transactions prevented partial transfers during sudden network crashes.
+**ACID** ensures reliable database transactions. **Atomicity** means all or nothing: transferring money from Account A to B rolls back completely if either side fails. Consistency keeps the database in a valid state before and after. An **isolation level** ensures concurrent transactions don't interfere—like two users booking the last ticket. **Durability** uses **write-ahead logging** so committed changes survive crashes or power failures.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ACID** — transactional guarantees of atomicity, consistency, isolation, and durability
@@ -525,7 +535,7 @@ SQL Server ensures durability by forcing synchronous flushes of the log buffer t
 **Normalization** is the systematic decomposition of database tables to eliminate redundancy and prevent update anomalies.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Normalization** organizes relational schemas to eliminate redundancy. **1NF** means atomic attributes without repeating groups or arrays. **2NF** means eliminating partial dependency, ensuring non-key attributes depend on the entire composite primary key. **3NF** means eliminating transitive dependency, where non-key columns must not depend on other non-key columns. Boyce-Codd Normal Form requires every determinant to be a candidate key. In my project, decomposing customer shipping addresses into 3NF normalized tables resolved duplicate update anomalies across our e-commerce order management system.
+**Normalization** organizes data to reduce redundancy and improve integrity. **1NF** makes data atomic and unique without repeating groups. **2NF** removes partial dependencies on composite primary keys. **3NF** removes transitive dependencies between non-key columns, and Boyce-Codd Normal Form (BCNF) strengthens 3NF for edge cases. Remember that heavy normalization can slow reads by adding extra `JOIN`s, so read-heavy reporting tables sometimes denormalize.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Normalization** — decomposing tables to eliminate redundancy and update anomalies
@@ -674,7 +684,7 @@ When a function wraps a column, the optimizer cannot produce seek keys for the s
 **AFTER trigger** means a trigger executing after statement operations and declarative constraints have successfully completed.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **AFTER trigger** runs right after an `INSERT`, `UPDATE`, or `DELETE` succeeds and passes all constraints—great for audit logs. An **INSTEAD OF trigger** replaces the SQL statement completely with custom logic—useful for making multi-table views writable. Inside any trigger, SQL gives you virtual **inserted and deleted tables** holding the new and old rows. Remember triggers fire once per statement, not once per row.
+A trigger is a special stored procedure that runs automatically on `INSERT`, `UPDATE`, or `DELETE`. An **AFTER trigger** executes after the statement and table constraints succeed (great for audit logging). An **INSTEAD OF trigger** runs in place of the statement (useful for updating multi-table views). Inside triggers, SQL Server provides two read-only "magic tables"—the **inserted and deleted tables**—which can hold multiple rows, so always use set-based operations.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **AFTER trigger** — trigger firing after DML statement and constraints succeed
@@ -689,16 +699,17 @@ An AFTER trigger is a security guard checking your receipt as you exit. An INSTE
 
 **💻 Code**
 ```sql
--- ❌ Non set-based code fails on bulk rows
+-- ❌ Non set-based trigger fails when multiple rows are updated at once
 CREATE TRIGGER dbo.trg_Bad ON dbo.Orders AFTER INSERT AS
 BEGIN DECLARE @Id INT = (SELECT OrderId FROM inserted); END;
 
--- ✅ Set-based trigger handling multiple inserted records
-CREATE TRIGGER dbo.trg_Good ON dbo.Orders AFTER INSERT AS
-BEGIN
-    INSERT INTO dbo.AuditLog (OrderId, Action)
-    SELECT OrderId, 'INSERT' FROM inserted;
-END;
+-- ✅ AFTER trigger: set-based audit logging using inserted magic table
+CREATE TRIGGER dbo.trg_Audit ON dbo.Orders AFTER INSERT AS
+INSERT INTO dbo.AuditLog (OrderId, Action) SELECT OrderId, 'INSERT' FROM inserted;
+
+-- ✅ INSTEAD OF trigger: intercepts inserts on a multi-table view
+CREATE TRIGGER dbo.trg_ViewInsert ON dbo.vw_OrderDetails INSTEAD OF INSERT AS
+INSERT INTO dbo.Orders (CustomerId) SELECT CustomerId FROM inserted;
 ```
 
 **⚠️ Likely follow-up**
@@ -726,7 +737,7 @@ Inserted and deleted pseudo-tables are backed by the version store or transactio
 **WHERE clause** means a pre-aggregation filter evaluating individual rows before grouping and aggregate calculations occur.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Following **logical query processing**, SQL runs `FROM`, `WHERE`, `GROUP BY`, `HAVING`, and `SELECT` in order. The **WHERE clause** filters raw rows *before* grouping, so you cannot put `COUNT` or `SUM` inside `WHERE`. The **HAVING clause** runs *after* `GROUP BY` to filter summarized groups (like `HAVING COUNT(*) > 5`). Always put normal row filters in `WHERE` so SQL shrinks the data early before grouping.
+In **logical query processing**, SQL executes clauses in order: `FROM → JOIN → ON → WHERE → GROUP BY → HAVING → SELECT → ORDER BY`. The **WHERE clause** filters individual rows *before* any grouping happens, so aggregates are not allowed there. The **HAVING clause** filters grouped data *after* `GROUP BY` (such as `HAVING COUNT(*) > 1`). Filter as early as possible in `WHERE` to shrink data before grouping.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **WHERE clause** — pre-aggregation filter evaluating rows before grouping occurs
@@ -775,7 +786,7 @@ Logical query execution processes clauses in order: FROM, ON, JOIN, WHERE, GROUP
 **Temporary table** means a physical table created in TempDB with statistics, indexes, and parallel execution support.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** is just an inline named subquery for readability—it doesn't store data or have its own statistics. A **table variable** (`@t`) lives in TempDB too, yet lacks column statistics so SQL often guesses just 1 row for big sets. A **temporary table** (`#t`) is a real TempDB table supporting column stats, secondary indexes, and parallel plans. Use `#temp` tables for thousands of rows.
+A **CTE** is a temporary named result set inside one query—great for readability and breaking down complex queries, with no stored data or stats. A **temporary table** (`#local` for your session, `##global` across sessions) lives in `tempdb` with real column statistics, indexes, and parallel plans. A **table variable** (`@t`) lacks column statistics, so prefer `#temp` tables for larger intermediate sets.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Temporary table** — physical TempDB table with full column statistics and indexes
@@ -790,13 +801,16 @@ A CTE is a bookmark in a book. A table variable is a sticky note on your monitor
 
 **💻 Code**
 ```sql
--- ❌ Table variable causing 1-row estimation on large set
+-- ✅ CTE: clean inline named query for readability (single statement scope)
+WITH BigOrders AS (SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000)
+SELECT COUNT(*) FROM BigOrders;
+
+-- ❌ Table variable: lacks column stats (guesses 1 row on big sets)
 DECLARE @BigOrders TABLE (OrderId INT, Total DECIMAL(18,2));
 
--- ✅ Temporary table with explicit index and statistics
+-- ✅ Temp table: real TempDB table with column stats and indexes
 CREATE TABLE #BigOrders (OrderId INT PRIMARY KEY, Total DECIMAL(18,2));
-INSERT INTO #BigOrders (OrderId, Total)
-SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000;
+INSERT INTO #BigOrders SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000;
 ```
 
 **⚠️ Likely follow-up**
@@ -1065,7 +1079,7 @@ FROM sys.dm_tran_top_version_generators;
 **Page split** means SQL Server allocating a new page and moving half the rows when a page fills.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **page split** happens when an 8 KB data page fills up and a new row tries to squeeze into the middle. SQL allocates a fresh page and moves half the rows over, causing heavy log writes and **internal fragmentation** (half-empty pages wasting RAM). Setting an **index fill factor** like 80 on write-heavy tables leaves breathing room on each page, absorbing new inserts without splitting.
+A **page split** happens when an 8 KB data page fills up and a new row tries to insert into the middle. SQL creates a fresh page and moves half the rows over, causing heavy log writes and half-empty pages (**internal fragmentation**). Setting an **index fill factor** like 80 leaves breathing room on pages so new inserts fit without splitting.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Page split** — allocating new page and shifting rows when space fills
@@ -1349,7 +1363,7 @@ OPTION (RECOMPILE) allows the optimizer to replace parameters with literal const
 **Statistics** means metadata objects containing distribution histograms and density vectors that guide query optimization.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Statistics** are lightweight metadata summaries holding a 200-step **histogram** of column values. SQL Server uses them for **cardinality estimation**—guessing how many rows match so it can choose Index Seek vs Scan or Nested Loop vs Hash Join. Auto-update kicks in after roughly 20% changes on small tables, or `SQRT(1000 * rows)` on huge tables. Nightly stats maintenance stops sudden bad plan flips on busy tables.
+**Statistics** are small summaries SQL Server keeps on row counts and value spread (a 200-step **histogram**). The optimizer uses them for **cardinality estimation**—guessing how many rows match so it picks Seek vs Scan or Nested Loop vs Hash Join. Auto-update runs after ~20% changes on small tables, or `SQRT(1000 * rows)` on huge tables; stale stats cause bad plans.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Statistics** — metadata objects modeling column value distributions and densities
@@ -1395,7 +1409,7 @@ Since SQL Server 2016, the threshold to trigger auto-update statistics is dynami
 **Filtered index** means a non-clustered index that indexes a row subset using a static WHERE clause.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **filtered index** indexes only a slice of rows matching a `WHERE` filter—like `WHERE IsActive = 1`—saving massive disk space and write overhead. An **indexed view** saves pre-joined or pre-grouped query results physically on disk with its own unique clustered index. Indexed views require **SCHEMABINDING**, locking underlying tables from column drops. Filtered indexes sped up our active queue queries while cutting index size by 80%.
+A standard view is a virtual table that stores only the SQL query and runs on every read. An **indexed view** (materialized view) stores precomputed joins or aggregates physically on disk with a unique clustered index (requiring **SCHEMABINDING**), making heavy reads fast at the cost of write overhead. A **filtered index** indexes only a `WHERE` slice of one table, saving space and writes.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Filtered index** — non-clustered index storing row subset defined by WHERE filter
@@ -1410,12 +1424,14 @@ A filtered index is a VIP guest list containing only active members. An indexed 
 
 **💻 Code**
 ```sql
--- ❌ Indexing entire table including 99% inactive records
-CREATE NONCLUSTERED INDEX IX_All ON dbo.Orders(Status, OrderDate);
+-- ✅ Filtered Index: small non-clustered index on active rows only
+CREATE NONCLUSTERED INDEX IX_ActiveOrders ON dbo.Orders(OrderDate) WHERE Status = 'Pending';
 
--- ✅ Filtered index stores active rows for fast lookup
-CREATE NONCLUSTERED INDEX IX_Active ON dbo.Orders(OrderDate)
-WHERE Status = 'Pending';
+-- ✅ Indexed View: physically materializes aggregates on disk (needs SCHEMABINDING)
+CREATE VIEW dbo.vw_DailySales WITH SCHEMABINDING AS
+SELECT OrderDate, COUNT_BIG(*) AS Cnt, SUM(TotalAmount) AS Total FROM dbo.Orders GROUP BY OrderDate;
+GO
+CREATE UNIQUE CLUSTERED INDEX CIX_DailySales ON dbo.vw_DailySales(OrderDate);
 ```
 
 **⚠️ Likely follow-up**
@@ -1443,7 +1459,7 @@ In Standard Edition, queries must reference the indexed view directly with the N
 **NOLOCK** means a query hint reading uncommitted data without shared locks, risking dirty reads and missed records.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Adding **NOLOCK** runs queries under `READ UNCOMMITTED`, skipping shared read locks completely. That causes **dirty reads**—seeing uncommitted edits that might roll back a moment later. Worse, concurrent page splits can make a `NOLOCK` scan skip valid rows or read the same row twice! Instead of `NOLOCK`, enable **Read Committed Snapshot Isolation (RCSI)** so readers read clean snapshots from TempDB without blocking writers.
+`WITH (NOLOCK)` runs queries under `READ UNCOMMITTED`, reading data without acquiring shared locks—meaning it reads uncommitted data. While it reduces lock contention on busy tables, it risks **dirty reads** (seeing data that later changes or rolls back) and skipped or duplicate rows during page splits. Instead of `NOLOCK`, turn on **Read Committed Snapshot Isolation (RCSI)** so readers read clean snapshots without blocking writers.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **NOLOCK** — table hint bypassing shared locks and reading uncommitted rows
@@ -1586,7 +1602,7 @@ DATETIME stores two 4-byte integers: days since January 1, 1900, and clock ticks
 **COALESCE** is an ANSI standard expression returning the first non-null argument evaluated under data type precedence.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Both return the first non-null value, yet behave differently. **ISNULL** is SQL-Server-only, takes strictly two arguments, and forces the result to match the *first* argument's type—which can silently chop off a longer fallback string! **COALESCE** is ANSI standard, accepts many arguments, and follows **data type precedence**, picking the widest or highest-precedence type cleanly. Under the hood, SQL rewrites `COALESCE` into a `CASE` statement.
+Both return the first non-`NULL` value to handle missing data cleanly, yet behave differently. **ISNULL** is SQL-Server-only, takes two arguments, and forces the result to the *first* argument's type—which can silently chop off a longer fallback string. **COALESCE** is ANSI standard, takes a list of expressions, follows **data type precedence** to pick the widest type, and compiles to a `CASE` statement.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **COALESCE** — ANSI expression returning first non-null value by type precedence
@@ -1650,11 +1666,14 @@ REORGANIZE is straightening books on existing shelves. REBUILD is building a bra
 
 **💻 Code**
 ```sql
--- ❌ Running heavy rebuild during peak business hours
+-- ❌ Offline rebuild locks the table and blocks users during peak hours
 ALTER INDEX ALL ON dbo.Transactions REBUILD;
 
--- ✅ Lightweight online reorganization for moderate fragmentation
+-- ✅ 5–30% fragmentation: online reorganize (no locks, update stats separately)
 ALTER INDEX IX_Transactions_Date ON dbo.Transactions REORGANIZE;
+
+-- ✅ >30% fragmentation: online rebuild recreates B-tree and updates stats
+ALTER INDEX IX_Transactions_Date ON dbo.Transactions REBUILD WITH (ONLINE = ON);
 ```
 
 **⚠️ Likely follow-up**
@@ -1731,7 +1750,7 @@ The execution plan reserves memory for the hash join up-front. If the nested loo
 **Keyset paging** means filtering by the last-seen unique key to seek target pages directly in logarithmic time.
 
 **🗣️ Spoken answer (30–45 seconds)**
-`OFFSET 100000 FETCH NEXT 20` suffers from **linear degradation**: SQL still has to read and throw away all 100,000 earlier rows before returning 20. **Keyset paging** fixes this by filtering on the last-seen ID (`WHERE Id > @LastId ORDER BY Id`). That lets SQL run an instant B-tree seek with **logarithmic search** speed. Switching to keyset paging dropped deep-page latency from 4 seconds down to 2 milliseconds.
+`OFFSET 100000 FETCH NEXT 20` gets slower the deeper you go (**linear degradation**), because SQL still reads and throws away all 100,000 rows first. **Keyset paging** fixes this by filtering after the last-seen ID (`WHERE Id > @LastId ORDER BY Id`), giving a fast B-tree seek (**logarithmic search**) that drops page latency from seconds to milliseconds.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Keyset paging** — seeking directly to target records using last-seen unique keys

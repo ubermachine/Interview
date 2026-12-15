@@ -585,7 +585,7 @@ public class AppConfig
 **⚡ One-line answer**
 **Delegate** means a type-safe object-oriented function pointer holding a method and target instance.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "A **delegate** is a type-safe function pointer—an object holding method pointers alongside target instances for safe invocation. In modern C#, we use built-in generic delegates like **Func**—a delegate taking parameters and returning a calculated result—and Action for void methods. When writing inline lambda expressions, beware of a **closure**: a compiler-generated heap class capturing outer local variables. Capturing variables inside tight loops allocates memory continuously, generating garbage collection overhead that degrades high-throughput Web API pipelines."
+  > "A **delegate** is a type-safe function pointer that references methods matching its signature. C# gives three built-in delegates: **Action** executes a `void` method, **Func** returns a value (its last type parameter is the return type), and **Predicate** takes one parameter and returns a `bool`. Every `event` wraps a **MulticastDelegate**, restricting callers to `+=`/`-=` so only the declaring class can invoke it. Also watch for a **closure** in lambdas—capturing outer variables allocates heap objects in tight loops."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Delegate** — type-safe object reference pointing to executable methods
@@ -596,10 +596,9 @@ public class AppConfig
 - **MulticastDelegate** — delegate holding an invocation list of multiple handlers
 
 **🧠 Memory hook**  
-  * **Delegate (Delivery Dispatch Slip):** A slip where you write down the address and recipient. Whoever holds the slip can execute the delivery.
-  * **Action (Manager command):** "Go clean the meeting room" (returns void, no data back).
-  * **Func (Inquiry to Accountant):** "What was our net tax liability?" (returns a decimal financial value).
-  * **Predicate (Security Guard at Entrance):** "Does this visitor hold a valid security pass?" (returns true or false).
+  * **Action →** Do something (`void`). **Func →** Do something and return a value. **Predicate →** Answer a yes/no question (`bool`).
+  * **Multicast Delegate = Open microphone:** Anyone holding it can invoke, replace, or set it to `null`.
+  * **Event = Radio station:** Anyone can tune in (`+=`) or tune out (`-=`), but only the station can broadcast. (*"Every event uses a multicast delegate internally, but not every multicast delegate is an event."*)
 
 **💻 Code**
 ```csharp
@@ -614,6 +613,9 @@ int sum = addNumbers(10, 20); // 30
 // 3. Predicate: Specialized delegate returning bool (equivalent to Func<T, bool>)
 Predicate<int> isEven = x => x % 2 == 0;
 bool check = isEven(4); // true
+
+// 4. Event wrapping a Multicast Delegate (external callers can only += / -=)
+public event Action? OrderPlaced;
 ```
 
 **⚠️ Likely follow-up**  
@@ -635,7 +637,7 @@ bool check = isEven(4); // true
 **⚡ One-line answer**
 **Extension method** is a static method callable with instance syntax using this modifier.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "An **extension method** is a static method providing **syntactic sugar**—allowing developers to call external utilities using fluent instance syntax. You declare them in a static class, marking the first argument with the **this modifier**—the keyword specifying which type the method extends. Because the compiler rewrites calls to standard static invocations, an extension method can be executed on null references without crashing. However, compiler **instance precedence** ensures that if an instance method shares the same signature, the instance method always executes."
+  > "An **extension method** lets us add new methods to existing types without modifying their original source code, using **syntactic sugar**. We define it as a static method inside a **static class**, putting the **this modifier** before the first parameter to specify the extended type. Because it compiles to a standard static call, calling it on a `null` variable doesn't fail at the call site—and **instance precedence** means an instance method with the same signature always wins."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Extension method** — static method invoked with instance syntax via syntactic sugar
@@ -886,7 +888,7 @@ public class ResilientHealthMonitor
 **⚡ One-line answer**
 **Middleware** is a pipeline component processing raw HttpContext before endpoint routing executes.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "**Middleware** operates as a chained **RequestDelegate**—a function receiving HttpContext to handle concerns like logging, authentication, and CORS for every incoming request. Middleware executes before the **endpoint routing boundary**—the stage where routing matches requests to specific controllers. Once routing selects an action, an **action filter** runs within the MVC pipeline, gaining access to action parameters, model state, and controller context. In pipeline setup, app.Use chains delegates, app.Run acts as terminal middleware, and app.Map branches requests by URL path."
+  > "**Middleware** is a chained **RequestDelegate** (`Func<HttpContext, Task>`) that handles HTTP requests—logging, auth, and CORS—across the outer pipeline. `app.Use()` is chainable and calls `await next()` to pass control forward, `app.Run()` is terminal middleware that ends the pipeline, and `app.Map()` branches by path. After `UseRouting` crosses the **endpoint routing boundary**, an **action filter** runs inside MVC with access to action arguments, `ModelState`, and controller context."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **RequestDelegate** — function delegate processing HttpContext in the middleware pipeline
@@ -901,25 +903,20 @@ public class ResilientHealthMonitor
 
 **💻 Code**
 ```csharp
-// Program.cs Middleware Chaining
-var app = builder.Build();
-
-// 1. app.Use(): Chained execution (calls next)
+// 1. Middleware (Outer HTTP Pipeline): app.Use chains, app.Map branches, app.Run terminates
 app.Use(async (context, next) =>
 {
     Console.WriteLine("Incoming Request: " + context.Request.Path);
-    await next(); // Pass control to next component!
-    Console.WriteLine("Outgoing Response: " + context.Response.StatusCode);
+    await next(); // Calls next middleware
 });
+app.Map("/health", branch => branch.Run(async ctx => await ctx.Response.WriteAsync("Healthy")));
 
-// 2. app.Map(): Branches execution based on path
-app.Map("/health", branchApp =>
+// 2. Action Filter (Inner MVC Pipeline): sees ModelState & action arguments
+public class ValidateFilter : IActionFilter
 {
-    branchApp.Run(async context => await context.Response.WriteAsync("Healthy"));
-});
-
-// 3. app.Run(): Terminal middleware (does NOT call next)
-app.Run();
+    public void OnActionExecuting(ActionExecutingContext ctx) { if (!ctx.ModelState.IsValid) ctx.Result = new BadRequestResult(); }
+    public void OnActionExecuted(ActionExecutedContext ctx) { }
+}
 ```
 
 **⚠️ Likely follow-up**  
@@ -1023,7 +1020,7 @@ public class ExceptionHandlingMiddleware
 **⚡ One-line answer**
 **Filter pipeline** is the deterministic sequence executing authorization, resource, action, exception, and result filters.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "ASP.NET Core executes filters in a deterministic order remembered as TR-AER. First, an **authorization filter** verifies user identity and permissions, short-circuiting unauthorized requests with 401 or 403 status codes. Next, a **resource filter** wraps model binding, enabling high-speed response caching that bypasses subsequent stages entirely on cache hits. Then, an **action filter** runs immediately before and after the action method, validating model state and arguments. Finally, exception filters handle action errors, and result filters wrap the serialization of action results."
+  > "ASP.NET Core runs requests through filters in order: Middleware → **authorization filter** → **resource filter** → **action filter** → Controller Action → **result filter** → Middleware (with **exception filter** catching unhandled action errors). Authorization checks user permissions first; Resource wraps model binding for caching; Action validates `ModelState` and logs before/after the action; Exception catches controller errors; and Result runs before and after returning the response."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Authorization filter** — first executing filter verifying user credentials and permissions
@@ -1273,7 +1270,7 @@ public class CheckoutController : ControllerBase
 **⚡ One-line answer**
 **REST** is an architectural style utilizing standard HTTP verbs and status codes for resources.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Building clean APIs requires honoring **REST**—an architectural standard using semantic HTTP verbs and predictable status codes. Safe reads return 200, resource creation returns 201 Created with a Location header, and deletions return 204 No Content. We enforce **idempotency**—the guarantee that executing PUT or DELETE multiple times leaves the system in the same state. Client errors use 400 for validation errors, 401 for unauthenticated calls, 403 for forbidden permissions, and 409 for concurrency conflicts, returning errors formatted as **ProblemDetails** rather than misleading 200 OK responses."
+  > "Clean **REST** APIs use clear HTTP verbs and status codes. `POST` creates a new resource (`201 Created`), `PUT` replaces an existing resource with **idempotency** (multiple identical requests give the same result), and `PATCH` partially updates a resource. Safe reads return `200 OK` and deletes `204 No Content`. Errors return `400` Bad Request, `401` Unauthorized, `403` Forbidden, `404` Not Found, `409` Conflict, or `500` Internal Server Error formatted as **ProblemDetails**."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **REST** — architectural style using HTTP verbs, resources, and semantic status codes
@@ -1293,23 +1290,22 @@ public class CheckoutController : ControllerBase
 [Route("api/orders")]
 public class OrdersController : ControllerBase
 {
+    [HttpGet("{id}")]
+    public async Task<IActionResult> Get(Guid id) =>
+        await _orderService.GetAsync(id) is { } order ? Ok(order) : NotFound(); // 200 or 404
+
     [HttpPost]
     public async Task<IActionResult> CreateOrder([FromBody] CreateOrderDto dto)
     {
-        if (!ModelState.IsValid) return BadRequest(ModelState); // 400
-
         var order = await _orderService.CreateAsync(dto);
-
-        // ✅ Senior REST standard: 201 Created + Location Header!
-        return CreatedAtAction(nameof(GetOrderById), new { id = order.Id }, order);
+        return CreatedAtAction(nameof(Get), new { id = order.Id }, order); // 201 Created
     }
 
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteOrder(Guid id)
-    {
-        await _orderService.DeleteAsync(id);
-        return NoContent(); // 204 No Content for successful void deletion!
-    }
+    [HttpPut("{id}")]
+    public async Task<IActionResult> Replace(Guid id, UpdateOrderDto dto) { await _orderService.ReplaceAsync(id, dto); return NoContent(); } // Idempotent
+
+    [HttpPatch("{id}")]
+    public async Task<IActionResult> PatchStatus(Guid id, string status) { await _orderService.UpdateStatusAsync(id, status); return NoContent(); } // Partial update
 }
 ```
 
@@ -2156,7 +2152,7 @@ public class AwsCloudFactory : ICloudServiceFactory
 **⚡ One-line answer**
 **CQRS** is an architectural pattern separating read queries from state-mutating command operations.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "To prevent bloated controllers, we implement **CQRS**—an architectural pattern separating write operations into commands and read operations into queries. Commands mutate data and enforce domain rules, while queries return read-only DTOs optimized via AsNoTracking or Dapper. We decouple dispatching using MediatR, which implements the **mediator pattern**—an in-process message hub routing commands and queries directly to isolated handlers. MediatR's greatest strength is its **pipeline behavior**—a cross-cutting interceptor applying validation, logging, and performance metrics automatically across every request entering the system."
+  > "**CQRS** separates write operations (**Commands**, which modify state) from read operations (**Queries**, which return data without modifying state), letting reads and writes scale independently. In .NET, we often implement it with MediatR—a library implementing the **mediator pattern** as a dispatcher so controllers simply send a `CreateOrderCommand` and MediatR routes it to the matching handler. MediatR isn't required for CQRS, though its **pipeline behavior** cleanly centralizes validation and logging."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **CQRS** — architectural pattern segregating state mutations from read-only data queries
@@ -2273,7 +2269,7 @@ public async Task<ProductDto?> GetProductAsync(int id, CancellationToken ct)
 **⚡ One-line answer**
 **Asynchronous messaging** is decoupled event-driven communication buffering messages through brokers like RabbitMQ.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Calling microservices synchronously over HTTP creates **temporal coupling**—a tight dependency where downstream slowdowns cascade into client timeouts. I reserve synchronous REST or gRPC strictly for queries or immediate payment authorization. For business workflows, I use **asynchronous messaging**—an event-driven pattern publishing messages to RabbitMQ or Kafka, decoupling service lifecycles and enabling independent scaling. To guarantee message delivery if the broker fails, I implement the **transactional outbox**—persisting business entities and event records in one atomic database transaction before background workers dispatch them to queues."
+  > "Calling microservices synchronously over REST creates **temporal coupling**: if Payment is down, Order fails and the user waits. I keep REST or gRPC for immediate reads or payment checks, and use **asynchronous messaging** via RabbitMQ or Azure Service Bus for workflows—Order publishes an event and continues while Payment processes it later over a persistent push connection. Using manual ACKs, durable queues with persistent messages, DLQs, and the **transactional outbox** keeps delivery reliable."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Temporal coupling** — dependency requiring caller and callee to be available simultaneously

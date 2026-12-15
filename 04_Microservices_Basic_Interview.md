@@ -52,7 +52,7 @@ Once you split one big app into small apps with separate databases, four new pro
 **Microservices** means splitting one big app into small independent services like Orders and Payments, each owning its own database.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **monolith** puts every feature, like Orders, Payments, and Inventory, into one app sharing one database. **Microservices** split that big app into small, separate services, one for each business area. Each service owns a **bounded context**, which simply means its own business area and data rules. Each service also keeps a **database-per-service**, so other services cannot touch its tables directly. Services talk only through APIs or events, giving **loose coupling**. This lets you update and deploy Payments without restarting Orders.
+A **monolith** puts all features into one app sharing one database. **Microservices** split that app into small, independent, loosely coupled services—each focused on one business function like Auth, Orders, or Payments. Each service owns a **bounded context** (its business area and rules) and a **database-per-service**, talking only through APIs or events for **loose coupling**. This lets teams deploy, scale, and maintain Payments without restarting Orders.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Monolith**: One single app and shared database running all features
@@ -204,7 +204,7 @@ During the prepare phase of 2PC, each database writes a prepare record to disk a
 **Saga** means running a multi-service workflow as separate local database saves, with undo actions if any later step fails.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Saga** splits a multi-service flow into local saves instead of one big lock. Inventory reserves stock first, and Payments charges the card next. If payment fails, a **compensating transaction** runs to release that reserved stock. In **choreography**, services react to events with no central controller. In **orchestration**, one central **state machine** tells each service what to do next. We prefer orchestration for checkouts because every step is tracked in one place.
+A **Saga** splits a multi-service flow into local saves instead of one big lock. In **orchestration**, one central **state machine** controls and coordinates the workflow—like a conductor telling Order, Inventory, Payment, and Shipping when to run. If payment fails, it triggers a **compensating transaction** to release inventory and cancel the order. In **choreography**, services react to events with no central boss. We prefer orchestration for checkouts.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Saga**: Workflow split into local saves plus undo steps on failure
@@ -215,7 +215,7 @@ A **Saga** splits a multi-service flow into local saves instead of one big lock.
 - **Idempotent retry**: Safely retrying a failed step without double-charging
 
 **🧠 Memory hook**
-Choreography is a chaotic family WhatsApp group where everyone guesses what to book; orchestration is one wedding planner calling the caterer, hall, and DJ in order.
+Choreography is a family WhatsApp group where everyone guesses what to book; orchestration is a conductor in an orchestra telling each musician when to play.
 
 **💻 Code**
 ```csharp
@@ -405,7 +405,7 @@ Tools like Debezium use Change Data Capture to watch the database's internal Wri
 **Idempotent consumer** means a message handler that safely ignores duplicate deliveries so running twice never double-charges a customer.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Brokers like Kafka give **at-least-once delivery**, so duplicate messages arrive during retries. Without protection, a duplicate payment message would charge a customer twice. An **idempotent consumer** gives the exact same result whether run once or twice. We store each handled **idempotency key** inside a **deduplication inbox** table. For ultra-fast checks, teams also use a **distributed cache** like Redis. Before running logic, the consumer checks that ID and skips duplicates.
+On startup, a microservice keeps a persistent connection to RabbitMQ or Azure Service Bus, which pushes events with **at-least-once delivery**. Because retries or missing ACKs can deliver duplicates, we build an **idempotent consumer**—multiple deliveries give the exact same result (pay ₹100 once, never twice). We save each handled **idempotency key** in a **deduplication inbox** table or **distributed cache** like Redis and skip duplicates.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Idempotent consumer**: Handler producing the exact same result despite duplicate messages
@@ -456,7 +456,7 @@ In production, simply checking `AnyAsync` first can race if two identical messag
 **CQRS** means separating write actions from read queries so both sides can use simpler models and scale independently.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**CQRS** splits your app into one write path and one read path. A **command** changes system state, like PlaceOrder, using strict business validation. A **query** only reads data for screens without changing anything. Instead of slow joins on live tables, reads hit a **materialized view**. Events keep that flat read view updated after a slight delay, called **eventual consistency**. Splitting both paths lets read servers and write servers scale separately.
+**CQRS** separates write operations (**Commands**) from read operations (**Queries**). Commands modify state without returning data, while Queries return data without modifying state. In .NET, teams often use MediatR as a dispatcher routing commands and queries to handlers, plus RabbitMQ or Azure Service Bus to update a **materialized view** under **eventual consistency**. Separating reads and writes lets high-read and write services scale independently.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **CQRS**: Splitting write commands from read queries into separate paths

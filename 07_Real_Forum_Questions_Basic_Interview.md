@@ -74,7 +74,7 @@ These 36 questions are the real screening and Round 1 favorites asked in Indian 
 **Generational GC** sorts objects by age into Gen 0, Gen 1, Gen 2, and the LOH so short-lived objects get cleaned fast.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Under the **generational hypothesis**, most objects die almost right after they are created. So .NET splits memory into **ephemeral generations**—**Gen 0** for tiny short-lived objects and **Gen 1** as a waiting buffer—while long-lived objects move to Gen 2. Huge objects of 85 KB or more skip Gen 0 and go straight to the **Large Object Heap (LOH)**, which isn't compacted by default. Reusing pooled byte arrays stops slow Gen 2 pauses.
+Under the **generational hypothesis**, most objects die right after they are created. So .NET puts short-lived objects in **ephemeral generations**—**Gen 0** for brand-new objects and **Gen 1** as a quick buffer—while survivors move to Gen 2. Huge objects of 85 KB or more skip Gen 0 and go straight to the **Large Object Heap (LOH)**, which isn't compacted by default. Reusing pooled byte arrays stops slow Gen 2 pauses.
 
 **🧠 Memory hook**
   > Think of your kitchen waste management:
@@ -216,7 +216,7 @@ Creating big `byte[]` arrays on every request creates heavy garbage collection c
 **Span<T>** is a stack-only `ref struct` that slices arrays or strings without copying memory, while `Memory<T>` works safely across `await`.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Calling `Substring()` creates a brand-new string on the heap. **Span<T>** gives **zero-allocation slicing**—pointing straight into an existing array, string, or stack buffer without copying bytes. C# makes `Span<T>` a **ref struct** so it stays strictly on the stack and never escapes to the heap, preventing a **dangling pointer** crash. Because `ref struct` cannot cross `await`, we use **Memory<T>** in `async` methods instead.
+Unlike immutable `String` (new object per edit) or mutable `StringBuilder`, **Span<T>** is a memory-efficient stack-only **ref struct** giving **zero-allocation slicing**—pointing right into an existing array, string (`Span<char>`), or `stackalloc` buffer with zero heap allocation and faster slicing. Keeping it on the stack avoids **dangling pointer** bugs. Because `ref struct` cannot cross `await`, use **Memory<T>** in `async` methods.
 
 **🧠 Memory hook**
   > * **`string.Substring()`:** Buying a second pair of scissors, cutting out 5 words from a newspaper, and gluing them onto a brand-new sheet of paper (**New heap allocation**).
@@ -230,6 +230,12 @@ Calling `Substring()` creates a brand-new string on the heap. **Span<T>** gives 
     * A field inside a normal `class`.
     * Used inside an `async` method across an `await` statement.
   * When you need async slicing, use **`Memory<T>`** instead.
+    ```csharp
+    // ❌ Allocates a new string on the heap:
+    string code = line.Substring(0, 5);
+    // ✅ Zero heap allocation via stack-only Span<char>:
+    ReadOnlySpan<char> codeSpan = line.AsSpan(0, 5);
+    ```
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Span<T>**: Stack-only window into memory allowing zero-copy slicing
@@ -264,6 +270,12 @@ Calling `.GetAwaiter().GetResult()` or `.Result` is the **sync-over-async** mist
   * Meanwhile, the underlying async I/O operation finishes and tries to enqueue a callback onto the ThreadPool to complete the task.
   * But all ThreadPool threads are frozen waiting for tasks to finish!
   * New threads inject very slowly (only 1 or 2 every 500ms). The entire API halts with **Thread Pool Starvation**.
+    ```csharp
+    // ❌ Sync-over-async freezes worker thread:
+    var data = _svc.GetDataAsync().GetAwaiter().GetResult();
+    // ✅ Async all the way down frees thread during I/O:
+    var data = await _svc.GetDataAsync();
+    ```
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Sync-over-async**: Blocking a thread synchronously on an async task via `.Result`
@@ -351,7 +363,7 @@ A normal `Task<T>` allocates a heap object every call, even on a cache hit. **Va
 **Compiler error CS1996** forbids `await` inside `lock` because `lock` must unlock on the exact same OS thread that locked it.
 
 **🗣️ Spoken answer (30–45 seconds)**
-C#'s `lock` uses `Monitor.Enter`, which enforces **thread affinity**—the exact thread that enters must exit. Because `await` can resume on a completely different ThreadPool thread, putting `await` inside `lock` triggers **compiler error CS1996**. Instead, use **SemaphoreSlim.WaitAsync()**, which has no thread affinity and frees the thread while waiting. Always call `Release()` inside a `finally` block so exceptions never leave the lock stuck.
+C#'s `lock` is syntactic sugar over `Monitor.Enter` / `Monitor.Exit`, enforcing **thread affinity**—the same thread that enters must exit. Because `await` can resume on a different ThreadPool thread, putting `await` inside `lock` triggers **compiler error CS1996**. Reserve `Monitor` for sync timeouts (`TryEnter`) or `Wait`/`Pulse`; for async code, use **SemaphoreSlim.WaitAsync()** with `Release()` in `finally`.
 
 **🧠 Memory hook**
   > Imagine an office biometric fingerprint door:
@@ -424,7 +436,7 @@ The older `BlockingCollection<T>` freezes a dedicated OS thread whenever the que
 **Captive dependency** happens when a Singleton service injects a Scoped service like `DbContext`, trapping it in memory forever.
 
 **🗣️ Spoken answer (30–45 seconds)**
-In ASP.NET Core, `DbContext` is **Scoped** (one fresh instance per HTTP request) because it is not thread-safe. A **captive dependency** happens when a **Singleton** service injects `DbContext` directly—trapping that one `DbContext` for the whole app lifetime and crashing concurrent requests. The fix is injecting **IServiceScopeFactory** and using **manual scope creation** (`CreateScope()`) inside the singleton. Turning on **ValidateScopes** catches this bug right at startup.
+In ASP.NET Core, `DbContext` is **Scoped**—one fresh instance created per HTTP request and disposed when it ends (even if worker threads are reused). A **captive dependency** happens when a **Singleton** service injects `DbContext` directly, trapping that single instance across requests and crashing concurrent calls. Fix it by injecting **IServiceScopeFactory** for **manual scope creation** (`CreateScope()`), and turn on **ValidateScopes**.
 
 **🧠 Memory hook**
   > Imagine hiring a full-time, permanent office security guard (**Singleton**) and giving them a single 1-hour visitor guest badge (**Scoped Service**). The guard keeps wearing that exact same expired temporary badge for 5 years, letting unauthorized people walk past security!
@@ -459,7 +471,7 @@ In ASP.NET Core, `DbContext` is **Scoped** (one fresh instance per HTTP request)
 **Middleware** runs first on every raw HTTP request, while Resource Filters and Action Filters run later inside MVC endpoints.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Requests pass through three layers in order. First, outer **Middleware** runs on raw `HttpContext` for every request—ideal for global exception handling, CORS, and logging. Once routing picks a controller, **Resource Filters** run before JSON model binding, making them great for **short-circuiting** cached responses early. Finally, **Action Filters** run right before and after the controller method with full access to `ModelState` and parameters.
+Requests flow in order: **Middleware** → Authorization Filter → **Resource Filters** → **Action Filters** → Controller Action → Result Filter → Middleware (with Exception Filters catching unhandled errors). Outer Middleware handles raw `HttpContext` (logging, CORS, global errors). Resource Filters run before model binding for **short-circuiting** cached responses, and Action Filters run before/after actions with full access to `ModelState` and parameters.
 
 **🧠 Memory hook**
   > Think of entering an international airport:
@@ -562,7 +574,7 @@ ASP.NET Core includes four **rate limiting** algorithms to block abuse and retur
 **IQueryable<T>** turns your LINQ into SQL so the database filters rows, whereas `IEnumerable<T>` pulls all rows into C# memory first.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The main difference is *where* the filter runs. **IQueryable<T>** keeps your `.Where()` and `.Take()` as an **expression tree**, letting EF Core run **server-side evaluation**—generating `SELECT TOP 10 ... WHERE ...` in SQL. Casting to **IEnumerable<T>** early fetches the *entire* table into API RAM and filters in C#. Both use **deferred execution**, running only when you call `ToListAsync()` or `foreach` (**materialization**).
+Both use **deferred execution**—running only when looped or turned into a list via `ToListAsync()` (**materialization**)—yet filter in different places. **IQueryable<T>** (LINQ-to-EF/SQL) keeps `.Where()` and `.Take()` as an **expression tree** so EF translates them to SQL for **server-side evaluation** on the database. **IEnumerable<T>** (LINQ-to-Objects) pulls the entire table into C# memory and filters there.
 
 **🧠 Memory hook**
   > Think of ordering groceries from a big supermarket:
@@ -721,7 +733,7 @@ In multi-customer SaaS apps, forgetting one `WHERE` clause can expose deleted ro
 **Result pattern** returns a simple success-or-error object instead of throwing exceptions for expected validation errors like wrong passwords.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Throwing C# exceptions for normal business rules—like "Invalid password" or "Out of stock"—wastes CPU because the CLR captures full call stacks during **exception stack unwinding**. The **Result pattern** returns a lightweight **Result<T> container** holding either the value or a **typed domain error** instead. Keep exceptions strictly for real crashes like database outages. Switching login validation to Results cut our API CPU noticeably.
+Throwing C# exceptions for normal business rules—like "Invalid password" or "Out of stock"—wastes CPU capturing full call stacks (**exception stack unwinding**). Instead, the **Result pattern** returns a lightweight **Result<T> container** holding either the value or a **typed domain error**. Save exceptions for real crashes like database outages; using Results for login checks cut our API CPU nicely.
 
 **🧠 Memory hook**
   > Imagine an ATM machine:
@@ -735,6 +747,8 @@ Throwing C# exceptions for normal business rules—like "Invalid password" or "O
   * The Result Pattern returns a lightweight object:
     ```csharp
     public record Result<T>(bool IsSuccess, T? Value, string? Error);
+    public Result<User> Login(string pin) =>
+        pin == "1234" ? new(true, user, null) : new(false, null, "Invalid PIN");
     ```
   * The controller simply checks `if (!result.IsSuccess) return BadRequest(result.Error);` with zero stack traces captured!
 
@@ -975,7 +989,7 @@ Finding login streaks is the classic **Gaps and Islands problem**. First, run a 
 **Recursive CTE** walks manager-employee trees by starting at the CEO (`ManagerId IS NULL`) and joining children repeatedly via `UNION ALL`.
 
 **🗣️ Spoken answer (30–45 seconds)**
-To query an org chart of arbitrary depth, use a **Recursive CTE**. Start with an **anchor member** selecting the root CEO where `ManagerId IS NULL` at depth `0`. Next, add a **recursive member** connected by **UNION ALL recursion**, joining `Employees` back to the CTE (`e.ManagerId = c.EmployeeId`) and incrementing the **hierarchy level counter**. Always index `ManagerId` and cap loops with **MAXRECURSION**.
+To query an org chart of any depth, use a **Recursive CTE**. Start with an **anchor member** picking the top boss (`ManagerId IS NULL` at depth `0`). Then add a **recursive member** via **UNION ALL recursion**, joining `Employees` back to the CTE (`e.ManagerId = c.EmployeeId`) and incrementing the **hierarchy level counter**. Index `ManagerId` and cap loops with **MAXRECURSION**.
 
 **🧠 Memory hook**
   > Think of climbing down a banyan tree from trunk to branches:
@@ -1381,7 +1395,7 @@ Normally, SQL writers block readers and readers block writers (**reader-writer b
 **Lock escalation** turns ~5,000+ row locks into one full-table lock to save RAM, prevented by chunking deletes into 4,000-row batches.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Every row lock uses RAM, so once one query crosses the **5,000 lock threshold**, SQL Server triggers **lock escalation** for **memory conservation**. It swaps all those row locks for one **coarse-grained table lock**, freezing everyone else out of the table. To avoid this **lock contention**, we use **batch chunking**—looping `DELETE TOP (4000)` so each batch stays safely below 5,000 locks.
+Every row lock uses RAM, so once one query crosses the **5,000 lock threshold**, SQL Server triggers **lock escalation** to save memory (**memory conservation**). It swaps all those row locks for one big table lock (**coarse-grained table lock**), freezing everyone else out of the table. To prevent this **lock contention**, use **batch chunking**—looping `DELETE TOP (4000)` to stay safely under 5,000 locks.
 
 **🧠 Memory hook**
   > Think of a warehouse with 10,000 lockers:

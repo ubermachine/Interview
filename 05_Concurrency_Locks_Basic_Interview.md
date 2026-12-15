@@ -102,7 +102,7 @@ In interviews, I treat concurrency as **financial correctness**—protecting rea
 **Thread affinity** means C# `lock` ties to one OS thread, so using `await` inside `lock` causes compiler error CS1996.
 
 **🗣️ Spoken answer (30–45 seconds)**
-C#'s `lock` keyword uses `Monitor.Enter`, which has **thread affinity**—the exact same thread that enters must exit. Because `await` can resume on a different ThreadPool thread, C# blocks `await` inside `lock` with **compiler error CS1996**. Using synchronous locks in async APIs also causes **ThreadPool starvation**, leaving threads idle while waiting. Instead, we use **SemaphoreSlim.WaitAsync()**, which frees the thread while waiting. Switching to `SemaphoreSlim` restored our API throughput.
+C#'s `lock` is syntactic sugar over `Monitor.Enter`/`Exit` in a `try-finally` block, which enforces **thread affinity**—the exact same thread that enters must exit. Because `await` can resume on a different ThreadPool thread, C# blocks `await` inside `lock` with **compiler error CS1996**. Using synchronous locks in async APIs also causes **ThreadPool starvation**. Instead, use **SemaphoreSlim.WaitAsync()**, which frees the thread while waiting (reserve `Monitor` for sync timeouts/`Wait`/`Pulse`).
 
 **🧠 Memory hook**
   * Think of a **single-stall public restroom**:
@@ -308,7 +308,7 @@ With standard queues, **competing consumers** pull messages in parallel, causing
 **At-least-once delivery** means brokers resend messages if an acknowledgement is lost, so consumers must safely ignore duplicates.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Message brokers promise **at-least-once delivery** so messages are never lost. If a pod restarts or drops its **Message ACK** after charging a card, the broker resends **duplicate messages**. To prevent double-charging, we build an **idempotent consumer**. Inside the same database transaction, we insert the `MessageId` into a **deduplication table**. If that ID is already there, the unique key rejects the duplicate and we safely acknowledge and skip it.
+Message brokers promise **at-least-once delivery** so messages are never lost. Never use AutoAck (a crash loses the message); use Manual ACK so if a consumer crashes before acknowledging, the broker redelivers **duplicate messages**. To prevent double-charging, build an **idempotent consumer**: inside one database transaction, insert the `MessageId` into a **deduplication table**. If it already exists, skip and ACK safely.
 
 **🧠 Memory hook**
   * Think of a **Flipkart delivery person asking for an OTP**:
@@ -367,7 +367,7 @@ The **dual-write problem** occurs when your API saves an order to SQL and then p
 **Dead-Letter Queue (DLQ)** is a side queue where brokers move broken messages after a few retries so they stop crashing your workers.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **poison message** is a bad or corrupt payload—like text where a number should be—that crashes your consumer every time. If the queue keeps retrying it forever, it causes **cascading crashes** that block valid orders behind it. Brokers fix this with a **MaxDeliveryCount** limit, like five tries with **exponential backoff**. Once retries run out, the broker moves that bad message to a **Dead-Letter Queue (DLQ)** so healthy traffic keeps flowing.
+A **poison message** is a message that always fails—like invalid JSON, bad data, or a wrong schema—crashing your consumer every time. If retried forever, it causes **cascading crashes** that block valid orders. Brokers stop this using a **MaxDeliveryCount** limit with **exponential backoff** retries. Once retries run out, the broker moves that message to a **Dead-Letter Queue (DLQ)** for later investigation.
 
 **🧠 Memory hook**
   * Think of a **vending machine jammed by a fake coin**:
@@ -576,7 +576,7 @@ Each row lock uses RAM, so when one `DELETE` or `UPDATE` grabs over 5,000 row lo
 **SemaphoreSlim** supports `await` without freezing threads, whereas `lock` ties to one thread and triggers compiler error CS1996 with `await`.
 
 **🗣️ Spoken answer (30–45 seconds)**
-C#'s `lock` uses `Monitor.Enter`, which requires **thread affinity**—the same thread must acquire and release it. Because `await` can resume on another thread, C# throws **compiler error CS1996** if you put `await` inside `lock`. Blocking synchronously inside async APIs also causes **ThreadPool starvation**. **SemaphoreSlim.WaitAsync()** solves this by freeing the thread while waiting. Always call `Release()` in a `finally` block so the lock never stays stuck.
+C#'s `lock` is syntactic sugar over `Monitor.Enter` / `Monitor.Exit`, enforcing **thread affinity**—the same thread must acquire and release it. Because `await` can resume on another thread, C# throws **compiler error CS1996** inside `lock`, and blocking synchronously causes **ThreadPool starvation**. Use `Monitor` directly only for sync `TryEnter` timeouts or `Wait`/`Pulse`; for async code, use **SemaphoreSlim.WaitAsync()** with `Release()` in `finally`.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **SemaphoreSlim.WaitAsync()**: Async wait method that yields the thread until free
@@ -1240,15 +1240,14 @@ Pessimistic locking is locking the conference room door while editing slides; op
 
 **💻 Code**
 ```csharp
-// ❌ No check: last save overwrites earlier edits
-db.Orders.Update(order); await db.SaveChangesAsync();
+// ✅ Pessimistic: locks SQL row during read so other writers wait
+var item = await db.Orders.FromSqlRaw("SELECT * FROM Orders WITH (UPDLOCK, ROWLOCK) WHERE Id={0}", id).FirstAsync();
 
-// ✅ Optimistic concurrency using EF Core [Timestamp]
+// ✅ Optimistic: no read locks; checks RowVersion on SaveChangesAsync()
 public class Order {
     public Guid Id { get; set; }
     [Timestamp] public byte[] RowVersion { get; set; } = default!;
-}
-// Throws DbUpdateConcurrencyException if modified concurrently!
+} // Throws DbUpdateConcurrencyException if modified concurrently!
 ```
 
 **⚠️ Likely follow-up**

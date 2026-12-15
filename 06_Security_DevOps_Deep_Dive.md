@@ -562,7 +562,7 @@ app.MapControllers();    // 5. Executes endpoint logic
 **Secret management** means isolating configuration credentials from source code using environment variables and external cloud vaults.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Checking connection strings or API keys into source control risks permanent compromise through Git history. In local development, we use **User Secrets**—a developer tool storing credentials outside the project tree in the user profile directory. In containerized environments, credentials pass as environment variables. In enterprise production, we connect to **Azure Key Vault**—a managed cloud hardware security module storing encryption keys and certificates—using **Managed Identity**—a passwordless Azure Entra authentication mechanism—allowing our Web API to read secrets securely at startup without hardcoded credentials.
+Non-sensitive app settings live in `appsettings.json` (or a database for dynamic config), while checking secrets into Git risks permanent compromise. In local development, we use **User Secrets** to keep credentials outside the repo. In containers, sensitive values come from environment variables. In production, we load secrets from **Azure Key Vault** using passwordless **Managed Identity** so nothing sensitive is ever hardcoded.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **User Secrets** — developer storage keeping sensitive configuration outside project repositories

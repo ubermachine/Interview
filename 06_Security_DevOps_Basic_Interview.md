@@ -43,7 +43,7 @@ This module covers two everyday parts of shipping real software: **locking the d
 **Authentication** checks who the user is, whereas authorization checks what that user is allowed to do.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Authentication** verifies who you are using a password or token. If login fails, the API returns **HTTP 401 Unauthorized**. **Authorization** runs next and checks your roles or claims to see what you can access. If you lack permission, the API returns **HTTP 403 Forbidden**. In ASP.NET Core, `UseAuthentication` always runs before `UseAuthorization` to load the **ClaimsPrincipal** user object. Setting **ClockSkew** to zero rejects expired tokens right away.
+**Authentication** verifies who the user is (login with password or token); if it fails, the API returns **HTTP 401 Unauthorized**. **Authorization** checks what the user is allowed to do (roles and permissions); if denied, the API returns **HTTP 403 Forbidden**. In ASP.NET Core, `UseAuthentication` always runs before `UseAuthorization` to populate **ClaimsPrincipal**, and setting **ClockSkew** to zero rejects expired tokens immediately.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Authentication**: Checking who the user is via password or token
@@ -124,7 +124,7 @@ A: No. An ID token is only for the frontend client to show user profile info. Ba
 **JSON Web Token (JWT)** is a three-part signed string made of a Header, Payload, and cryptographic Signature.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **JSON Web Token (JWT)** has three **Base64URL** parts separated by dots. First, the **JOSE Header** states the signing algorithm, like RS256. Second, the payload holds **payload claims**, which are key-value facts like user ID, roles, and expiry time. Third, the **digital signature** proves nobody tampered with the data. The API recomputes the signature using the auth server's key and rejects mismatches. Remember that anyone can decode the payload, so never store passwords inside it.
+A **JSON Web Token (JWT)** has three **Base64URL** parts separated by dots: `Header.Payload.Signature`. First, the **JOSE Header** specifies the algorithm (like `HS256` or `RS256`) and token type. Second, the payload holds **payload claims** like `userId`, roles, and expiry. Third, the **digital signature** ensures token integrity using a secret or private key. Never store secrets in the payload, because anyone can Base64-decode it.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **JSON Web Token (JWT)**: Signed three-part token carrying user claims
@@ -356,7 +356,7 @@ A: Normal LINQ queries and `FromSqlInterpolated` are safe because they parameter
 **WebApplicationFactory** boots your full ASP.NET Core pipeline in memory so integration tests verify routing, auth, and real databases together.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Unit testing** tests one single method in isolation by replacing dependencies with **mocking frameworks** like Moq. It runs in milliseconds, yet mocks often miss real wiring or SQL bugs. Integration testing uses **WebApplicationFactory** to spin up your real API in memory, running middleware, routing, validation, and auth together. Pairing it with **Testcontainers** spins up a real throwaway SQL or Postgres Docker container. That catches real **pipeline verification** and EF Core SQL bugs.
+**Unit testing** (using xUnit, NUnit, or MSTest) tests one method in isolation by replacing dependencies with **mocking frameworks** like Moq. It runs in milliseconds, though mocks can miss real wiring or SQL bugs. Integration testing uses **WebApplicationFactory** to boot your real API pipeline in memory—verifying middleware, routing, and auth together—and **Testcontainers** spins up a real SQL or Postgres container for full **pipeline verification**.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **WebApplicationFactory**: In-memory test host running the full ASP.NET Core pipeline
