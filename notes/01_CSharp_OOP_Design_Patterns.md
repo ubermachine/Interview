@@ -430,46 +430,133 @@ IEnumerable<int> GetNumbersLazily(int max)
 
 ## 13. Concurrency, Thread Safety, `lock` vs. `Monitor`, `volatile` & `Task.Run`
 
-* **`Thread` vs. `Task` vs. `async/await`:**
-  * `Thread` is a heavyweight OS thread.
-  * `Task` represents a logical unit of work scheduled on the ThreadPool (or I/O completion).
-  * `async/await` is non-blocking for **I/O-bound** work (DB, HTTP, files). Use `await Task.Run(...)` only to offload **CPU-bound** work (heavy math, PDF/image processing, `Parallel.For` + `ConcurrentBag<T>`). If a method just forwards a `Task` with no extra logic, return the `Task` directly.
-* **`lock` vs. `Monitor` vs. `Interlocked` vs. `volatile`:**
-  * `lock (obj)` is compiler syntactic sugar over `Monitor.Enter` + `try/finally` + `Monitor.Exit`. Use `Monitor.TryEnter(obj, timeout)` when you need a timeout instead of waiting forever (or `Wait()`/`Pulse()`/`PulseAll()`).
-  * `volatile` guarantees cross-thread **memory visibility** (prevents stale CPU/register caching of a flag like `volatile bool _stop`), **not atomicity** (`counter++` is Read + Increment + Write, so `volatile` does **not** make `counter++` thread-safe—use `Interlocked.Increment(ref counter)` or `lock`).
+### 13.1 `Thread` vs. `Task` vs. `async/await` vs. `Task.Run()`
+* **`Thread`:** A heavyweight OS thread (dedicated stack memory, expensive to create/context-switch).
+* **`Task`:** A logical unit of work scheduled on the **.NET ThreadPool** (or backed by OS I/O completion).
+* **`async/await`:** Non-blocking programming model for **I/O-bound** work (database calls, HTTP APIs, file I/O)—frees the thread while waiting.
+* **`Task.Run()`:** Moves **CPU-bound** work (image processing, PDF generation, compression, heavy math) onto a background ThreadPool thread so it doesn't block the caller/UI thread.
+* **Pass-through rule:** If a method simply forwards an existing async operation with no extra logic, return the `Task` directly instead of wrapping it in `async`/`await`.
 
 ```csharp
-private static readonly object _sync = new();
-private static volatile bool _stop;
-private static int _counter;
+// 1. I/O-bound: use async/await (does NOT hold a thread while waiting)
+public async Task<string> FetchUserAsync(HttpClient http, int id, CancellationToken ct) =>
+    await http.GetStringAsync($"https://api.example.com/users/{id}", ct);
 
-// 1. Atomic increment (faster than lock for a single counter)
-Parallel.For(0, 1000, _ => Interlocked.Increment(ref _counter));
+// 2. Forwarding an async call with no extra logic: return Task directly
+public Task<string> GetUserShortcutAsync(HttpClient http, int id, CancellationToken ct) =>
+    http.GetStringAsync($"https://api.example.com/users/{id}", ct);
 
-// 2. Monitor.TryEnter with timeout (avoids hanging forever)
-if (Monitor.TryEnter(_sync, TimeSpan.FromSeconds(2)))
-{
-    try { _counter++; }
-    finally { Monitor.Exit(_sync); }
-}
+// 3. CPU-bound: offload heavy computation to a ThreadPool thread with Task.Run()
+public Task<long> ComputePrimesAsync(int limit) =>
+    Task.Run(() => CountPrimes(limit));
 
-// 3. volatile visibility flag (safe for simple stop signal, NOT for counter++)
-Task.Run(() =>
-{
-    while (!_stop) { /* poll or work */ }
-    Console.WriteLine("Stopped cleanly");
-});
-_stop = true;
-
-// 4. CPU-bound offload (Task.Run) vs I/O-bound (async/await) + ConcurrentBag<T>
+// 4. Parallel CPU loop with thread-safe ConcurrentBag<T>
 var results = new System.Collections.Concurrent.ConcurrentBag<int>();
 await Task.Run(() => Parallel.For(0, 100, i => results.Add(i * i)));
 ```
 
+### 13.2 `lock` vs. `Monitor`
+Most developers think `lock` and `Monitor` are unrelated—in reality, **`lock` is just syntactic sugar over `Monitor`**. The compiler lowers a `lock (obj)` block roughly into `Monitor.Enter` + `try { ... } finally { Monitor.Exit(obj); }`.
+
+* **Use `lock` (99% of cases):** Clean, concise, automatically releases on exception.
+* **Use `Monitor` directly:** When you need **timeouts** (`Monitor.TryEnter`) so a thread doesn't wait forever, or thread signaling (`Wait()`, `Pulse()`, `PulseAll()`). *(On .NET 9+, `System.Threading.Lock` also offers a dedicated lock type with `EnterScope()`.)*
+
+```csharp
+private static readonly object _sync = new();
+
+// Simple mutual exclusion: compiler turns this into Monitor.Enter + try/finally Monitor.Exit
+lock (_sync)
+{
+    DoCriticalWork();
+}
+
+// Advanced synchronization: wait at most 2 seconds instead of blocking forever
+if (Monitor.TryEnter(_sync, TimeSpan.FromSeconds(2)))
+{
+    try
+    {
+        DoCriticalWork();
+    }
+    finally
+    {
+        Monitor.Exit(_sync);
+    }
+}
+else
+{
+    Console.WriteLine("Could not acquire lock within 2 seconds.");
+}
+```
+
+### 13.3 Race Conditions, Lost Updates & `Interlocked` vs. `lock`
+A **race condition** happens when two or more threads read and modify shared state at the same time. Even `counter++` is **not** atomic—internally it executes three separate steps:
+1. **Read** current `counter`
+2. **Increment** value
+3. **Write** new value back
+
+If Thread A and Thread B both read `5`, both increment to `6` and write `6` (**lost update**: expected `7`, got `6`).
+
+* **Use `Interlocked`:** Single atomic operations on one variable (`Increment`, `Decrement`, `Exchange`, `CompareExchange`)—faster and lock-free.
+* **Use `lock`:** Protecting multiple statements or complex shared invariants.
+
+```csharp
+int unsafeCounter = 0;
+Parallel.For(0, 1000, _ => unsafeCounter++); // Lost updates! Often < 1000
+
+int safeCounter = 0;
+Parallel.For(0, 1000, _ => Interlocked.Increment(ref safeCounter)); // Always 1000
+```
+
+### 13.4 `volatile` (Memory Visibility vs. Thread Safety)
+* **Purpose:** Ensures threads always read the latest value from main memory rather than a stale CPU-cached copy (e.g., a loop stop flag).
+* **Interview trap — *Does `volatile` make `counter++` thread-safe?* No.** `volatile` only guarantees **visibility** of reads/writes; it does **not** make compound `Read → Increment → Write` operations atomic.
+
+```csharp
+class Worker
+{
+    private static volatile bool _stop;
+
+    public static async Task RunDemoAsync()
+    {
+        var task = Task.Run(() =>
+        {
+            while (!_stop) { /* Keep working until _stop becomes true */ }
+            Console.WriteLine("Stopped cleanly");
+        });
+
+        await Task.Delay(100);
+        _stop = true; // Worker sees the update immediately because _stop is volatile
+        await task;
+    }
+}
+```
+
+### 13.5 Deadlock, Livelock & Thread Starvation
+* **Deadlock:** Thread A locks `A` and waits for `B`; Thread B locks `B` and waits for `A`—neither can proceed. **Fix:** Always acquire locks in the **same consistent order**, keep lock duration short, and use timeouts (`Monitor.TryEnter`).
+* **Livelock:** Threads are not blocked—they stay active reacting/retrying for each other, yet make zero progress. **Fix:** Add randomized backoff or clear coordination.
+* **Thread Starvation:** Threads never get CPU/ThreadPool time because locks are held too long or ThreadPool threads are blocked with sync-over-async (`.Result` / `.Wait()`).
+
+```csharp
+// Deadlock prevention: always acquire lockA before lockB in EVERY code path
+private static readonly object _lockA = new();
+private static readonly object _lockB = new();
+
+void SafeTransfer()
+{
+    lock (_lockA)
+    {
+        lock (_lockB)
+        {
+            // Both Thread 1 and Thread 2 acquire _lockA first, then _lockB -> no circular wait
+        }
+    }
+}
+```
+
 | Concurrency Bug | Cause | Fix |
 | :--- | :--- | :--- |
-| **Race Condition / Lost Update** | Two threads read/modify/write shared state concurrently | `lock`, `Interlocked` |
-| **Deadlock** | Thread A holds X waiting for Y; Thread B holds Y waiting for X | Consistent lock order, `Monitor.TryEnter` timeout |
-| **Livelock** | Threads stay active reacting to each other but make no progress | Randomized backoff / better coordination |
-| **Starvation** | Threads never get CPU/resources due to blocking | Keep locks short, avoid sync-over-async on ThreadPool |
-| **Memory Visibility** | Thread reads stale cached value | `volatile`, `lock`, or `Interlocked` |
+| **Race Condition / Lost Update** | Two threads read/modify/write shared data (`counter++`) | `Interlocked` (single var), `lock` (multi-step) |
+| **Deadlock** | Circular wait (`A -> B` and `B -> A`) | Consistent lock ordering, `Monitor.TryEnter` timeout |
+| **Livelock** | Threads keep retrying/backing off without progress | Randomized backoff / better coordination |
+| **Starvation** | ThreadPool blocked (long locks or `.Result`/`.Wait()`) | Keep locks short, use true `async/await` |
+| **Memory Visibility** | Thread reads stale CPU-cached variable | `volatile` (for simple flags), `lock`, or `Interlocked` |
