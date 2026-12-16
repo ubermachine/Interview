@@ -1237,13 +1237,14 @@
     /* Filter Pills Navigation */
     .filter-pills-bar {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
       margin-top: 10px;
       margin-bottom: 8px;
     }
     .filter-pill {
-      flex: 1;
-      padding: 5px 8px;
+      flex: 1 1 auto;
+      padding: 5px 7px;
       font-size: 11px;
       font-weight: 600;
       background: var(--card-bg);
@@ -1253,6 +1254,7 @@
       cursor: pointer;
       transition: all 0.15s ease;
       text-align: center;
+      white-space: nowrap;
     }
     .filter-pill:hover {
       background: var(--card-hover-bg);
@@ -1263,6 +1265,12 @@
       background: var(--accent-glow);
       border-color: var(--accent-color);
       color: var(--accent-color);
+    }
+    .nav-badge-notes {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #10b981;
     }
   </style>
   
@@ -1307,6 +1315,7 @@
         <button class="filter-pill" data-filter="basic" onclick="setNavFilter('basic')">🟢 Basic</button>
         <button class="filter-pill" data-filter="deep" onclick="setNavFilter('deep')">🟣 Deep</button>
         <button class="filter-pill" data-filter="revision" onclick="setNavFilter('revision')">🌟 Rev</button>
+        <button class="filter-pill" data-filter="notes" onclick="setNavFilter('notes')">📝 Notes</button>
       </div>
     </div>
     
@@ -1488,7 +1497,8 @@
         if (activeNavFilter !== 'all') {
           if (activeNavFilter === 'basic' && doc.type !== 'basic') return;
           if (activeNavFilter === 'deep' && doc.type !== 'deep') return;
-          if (activeNavFilter === 'revision' && doc.type !== 'revision') return;
+          if (activeNavFilter === 'revision' && doc.type !== 'revision' && doc.type !== 'cheatsheet') return;
+          if (activeNavFilter === 'notes' && doc.type !== 'notes') return;
         }
 
         visibleCount++;
@@ -1504,6 +1514,7 @@
 
         const li = document.createElement('li');
         li.className = 'nav-item' + (idx === currentDocIndex ? ' active' : '') + ' nav-type-' + (doc.type || 'basic');
+        li.dataset.docIdx = String(idx);
         
         const cleanTitle = doc.title.replace(/^\d+\.\s*/, '');
 
@@ -1530,8 +1541,8 @@
       if (!docs || idx < 0 || idx >= docs.length) return;
       currentDocIndex = idx;
       
-      document.querySelectorAll('.nav-item').forEach((el, i) => {
-        el.classList.toggle('active', i === idx);
+      document.querySelectorAll('.nav-item').forEach((el) => {
+        el.classList.toggle('active', Number(el.dataset.docIdx) === idx);
       });
 
       const doc = docs[idx];
@@ -1705,7 +1716,30 @@
         wrapper.appendChild(tbl);
       });
 
-      // 6. Build Table of Contents
+      // 6. Wire internal markdown links so Notes Hub and cross-doc links navigate cleanly inside the portal
+      articleBody.querySelectorAll('a[href]').forEach((a) => {
+        const href = a.getAttribute('href') || '';
+        if (href.startsWith('http://') || href.startsWith('https://')) {
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener noreferrer');
+          return;
+        }
+        const cleanHref = href.split('#')[0].replace(/^\.\//, '');
+        if (!cleanHref.endsWith('.md')) return;
+        const targetIdx = docs.findIndex((d) => {
+          const fn = (d.filename || '').replace(/^\.\//, '');
+          const base = fn.split('/').pop();
+          return fn === cleanHref || base === cleanHref || cleanHref.endsWith('/' + base);
+        });
+        if (targetIdx !== -1) {
+          a.onclick = (e) => {
+            e.preventDefault();
+            selectDoc(targetIdx);
+          };
+        }
+      });
+
+      // 7. Build Table of Contents
       buildTableOfContents();
 
       // Reset in-page search

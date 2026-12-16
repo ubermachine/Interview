@@ -132,16 +132,16 @@ public void PerformMaintenanceLohCompaction()
 | Feature | Workstation GC | Server GC |
 | :--- | :--- | :--- |
 | **Target Workload** | Desktop apps (WPF, MAUI), CLI tools | High-throughput Backend Web APIs (Kestrel) |
-| **Heaps & Threads** | 1 Managed Heap, 1 GC Thread | **1 Dedicated Managed Heap + 1 GC Thread per logical CPU core** |
-| **Collection Mode** | Background / Concurrent | Dedicated high-priority threads running concurrently |
+| **Heaps & Threads** | 1 Managed Heap (Gen 0/1 on user thread + 1 Background Gen 2 thread) | **1 Dedicated Managed Heap + 1 GC Thread per logical CPU core** (scaled dynamically with DATAS in .NET 8/9+) |
+| **Collection Mode** | Background / Non-concurrent fallback | Dedicated high-priority threads running Background GC |
 | **Memory Appetite** | Conservative (frequent collections) | Aggressive (delays collections to maximize throughput) |
 
 ### The Kubernetes Pod OOMKilled Trap (Exit Code 137)
 * **The Failure Mode:**
-  * You deploy an ASP.NET Core API on a 64-core Kubernetes physical node, but set container limits to `cpu: "1"`, `memory: "512Mi"`.
-  * By default, .NET Server GC inspects the physical host, sees 64 cores, and spawns **64 independent managed heaps and 64 GC threads**.
-  * Each heap allocates initial memory segments. 64 heaps easily consume >512 MB before the first Gen 2 collection is even triggered!
-  * The Linux kernel cgroup controller notices the memory threshold breached and instantly sends `SIGKILL` (`OOMKilled`, Exit Code 137).
+  * You deploy an ASP.NET Core API on a 64-core Kubernetes physical node with `memory: "512Mi"`, **without setting a CPU limit** (`limits.cpu` omitted, or running older .NET Core 2.x before cgroup CPU quota awareness).
+  * Because no CPU limit constrains `Environment.ProcessorCount` (or cgroup limits aren't applied), Server GC sees all 64 host cores and spawns **64 independent managed heaps and 64 GC threads**.
+  * Each heap allocates initial memory segments, so 64 heaps can push resident memory past 512 MiB before an aggressive Gen 2 collection triggers (even though modern .NET 6+ defaults `DOTNET_GCHeapHardLimit` to ~75% of the cgroup memory limit, unmanaged/segment overhead or pre-.NET 8 fixed heaps still risk OOM).
+  * The Linux kernel cgroup OOM killer notices the memory limit breached and sends `SIGKILL` (`OOMKilled`, Exit Code 137).
 
 * **The Production Fix:**
   ```xml

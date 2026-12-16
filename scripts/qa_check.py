@@ -29,7 +29,10 @@ BANNED_PATTERNS = [
 
 def check_files():
     total_violations = 0
-    md_files = sorted(glob.glob(os.path.join(WORKSPACE_DIR, '*.md')))
+    md_files = sorted(
+        glob.glob(os.path.join(WORKSPACE_DIR, '*.md')) +
+        glob.glob(os.path.join(WORKSPACE_DIR, 'notes', '*.md'))
+    )
     
     print(f"Scanning {len(md_files)} markdown files for QA violations...")
     

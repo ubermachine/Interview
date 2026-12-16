@@ -32,8 +32,8 @@
 
 | Trigger / Requirement / Scenario | What to Use (Class / Pattern) | Why / Trade-offs | What Must Be Done (Action Steps & Syntax) |
 |---|---|---|---|
-| **Short-lived request DTO or local variables (<85 KB)** | Standard Heap Object (`new T()`) | Allocated in Gen 0 via bump-pointer in <1ns; collected in sub-millisecond without compaction overhead. | Allocate naturally; let it fall out of scope. Do not cache or store in static variables. |
-| **High-throughput reusable byte/char buffers ($\ge$85 KB or frequent temporary buffers)** | `ArrayPool<T>.Shared.Rent()` / `MemoryPool<T>.Shared` | Eliminates LOH churn and eliminates GC Gen 2 Stop-the-World pauses. Zero allocations on hot paths. | Rent inside `try`, return inside `finally`. Pass `clearArray: true` if handling sensitive or security data. |
+| **Short-lived request DTO or local variables (< 85,000 bytes)** | Standard Heap Object (`new T()`) | Allocated in Gen 0 via bump-pointer in <1ns; collected in sub-milliseconds, copying and compacting surviving objects into Gen 1. | Allocate naturally; let it fall out of scope. Do not cache or store in static variables. |
+| **High-throughput reusable byte/char buffers ($\ge$ 85,000 bytes or frequent temporary buffers)** | `ArrayPool<T>.Shared.Rent()` / `MemoryPool<T>.Shared` | Eliminates LOH churn and Gen 2 Stop-the-World pauses. Zero new allocations on steady-state hot paths. | Rent inside `try`, return inside `finally`. Pass `clearArray: true` if handling sensitive or security data. |
 | **Synchronous string/array slicing & parsing without allocations** | `ReadOnlySpan<char>` / `Span<T>` | Stack-only `ref struct`; slices memory without copying or allocating new strings. | Use `.AsSpan().Slice(start, length)`. Never box, never use across `await`, never store in normal classes. |
 | **Asynchronous buffer slicing across `await` boundaries** | `ReadOnlyMemory<T>` / `Memory<T>` | Heap-safe wrapper for contiguous memory; can survive state-machine heap transitions across `await`. | Use `.AsMemory().Slice(...)` and pass directly to async APIs like `Stream.ReadAsync(memory)`. |
 | **Microservice in container with tight RAM (<1 GB / Pod)** | Workstation GC + GC Hard Limits | Server GC allocates separate heaps per vCPU core, ballooning initial RAM and getting Linux `OOMKilled`. | Set `<ServerGarbageCollection>false</ServerGarbageCollection>` in `.csproj` or set `DOTNET_GCHeapHardLimitPercent=75`. |
@@ -97,15 +97,15 @@ public static void RunPostBatchMemoryCompaction()
 * **Why Interviewers Ask It:** At 6+ YOE, interviewers want to know if you understand how .NET handles memory under heavy traffic, or if your microservices will crash with `OutOfMemoryException` in production.
 
 **⚡ One-line answer**
-**Generational GC** means the runtime groups objects by expected lifetime into Gen 0, Gen 1, Gen 2, and the LOH.
+**Generational GC** is a memory manager that groups small objects into Gen 0, Gen 1, and Gen 2 by survival age, and routes objects 85,000 bytes or larger directly to the LOH.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Under the **generational hypothesis**, most objects die shortly after allocation. The .NET runtime manages memory using **ephemeral generations**—**Gen 0** for short-lived temporaries and **Gen 1** acting as a buffer—while surviving objects promote to **Gen 2**. Objects ≥85 KB bypass normal collections and land on the **Large Object Heap (LOH)**, which is swept without compaction. In my project, reusing byte arrays eliminated **GC pressure** and prevented full **stop-the-world pause** freezes.
+Under the **generational hypothesis**, most objects die shortly after allocation. The .NET runtime manages small objects using **ephemeral generations**—**Gen 0** for short-lived temporaries and **Gen 1** as a buffer—while survivors promote to **Gen 2**, which collects all generations mostly concurrently under Background GC. Objects $\ge$ 85,000 bytes go directly to the **Large Object Heap (LOH)** by size, where they are swept without compaction by default. In a PDF export service we tuned, pooling large byte arrays eliminated **GC pressure** and **stop-the-world pause** spikes.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Generational hypothesis** — most objects die shortly after allocation
 - ⭐ **Ephemeral generations** — Gen 0 and Gen 1 collected during short pauses
-- ⭐ **Large Object Heap (LOH)** — separate heap for objects ≥85 KB
+- ⭐ **Large Object Heap (LOH)** — separate heap for objects $\ge$ 85,000 bytes
 - **Stop-the-world pause** — freezing application threads while collecting memory
 - **Mark-sweep-compact** — algorithm identifying live objects and defragmenting memory
 - **Card table** — byte array tracking cross-generational references into younger heaps
@@ -173,7 +173,7 @@ Under the **generational hypothesis**, most objects die shortly after allocation
 
 | Memory Segment | Object Size / Lifetime | Collection Frequency | Compaction Behavior |
 | :--- | :--- | :--- | :--- |
-| **Gen 0** | Brand-new objects (< 85KB) | Sub-millisecond (very frequent) | Bump-pointer allocated & compacted |
+| **Gen 0** | Brand-new small objects (< 85,000 bytes) | Sub-millisecond (very frequent) | Bump-pointer allocated; survivors copied & compacted into Gen 1 |
 | **Gen 1** | Short-lived buffer / survived Gen 0 | ~1–5 milliseconds | Compacted buffer zone |
 | **Gen 2** | Long-lived (Singletons, static caches) | Infrequent (Stop-the-world) | Compacted full collection |
 | **LOH** | $\ge$ 85,000 bytes (large arrays, strings) | Collected only during Gen 2 | **Swept, NOT compacted** by default |
@@ -185,14 +185,14 @@ Under the **generational hypothesis**, most objects die shortly after allocation
 * **Why Interviewers Ask It:** Containerized microservices in Kubernetes frequently crash if engineers don't understand how Server GC interacts with container memory limits.
 
 **⚡ One-line answer**
-**Server GC** means one managed heap and dedicated GC thread per CPU core, maximizing throughput for server workloads.
+**Server GC** creates one managed heap and dedicated GC thread per CPU core, maximizing throughput for server workloads.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Server GC** allocates an independent managed heap and dedicated collection thread per logical CPU core to maximize high-throughput processing. In Kubernetes pods with unconstrained CPU masks, Server GC detects host hardware cores, creating massive heaps that trigger **OOMKilled (Exit Code 137)** when breaching container limits. Conversely, **Workstation GC** uses a single heap optimized for lower memory footprints. In my project, setting the **GC hard limit** environment variable capped runtime memory and stabilized container deployments.
+**Server GC** allocates an independent managed heap and dedicated collection thread per logical core to maximize throughput. Although .NET Core 3.0+ is cgroup-aware when container CPU limits are set, leaving CPU limits unconstrained against a tight memory limit causes Server GC to size heaps for all host cores and trigger **OOMKilled (Exit Code 137)**. Conversely, **Workstation GC** uses a single heap (running Gen 0/1 on the allocating thread and Gen 2 concurrently via Background GC). Setting the **GC hard limit** stabilized our Kubernetes pods.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Server GC** — dedicated heap and thread per CPU core for throughput
-- ⭐ **Workstation GC** — single-threaded collection engine optimized for low UI latency
+- ⭐ **Workstation GC** — single-heap collection engine running Gen 0/1 on the allocating thread for low latency
 - ⭐ **OOMKilled (Exit Code 137)** — Linux cgroup terminating container breaching memory limits
 - **GC hard limit** — container memory ceiling configured via runtime environment settings
 - **Concurrent GC** — background collection minimizing application worker thread pauses
@@ -226,16 +226,15 @@ Under the **generational hypothesis**, most objects die shortly after allocation
     # In k8s Deployment manifest:
     env:
       - name: DOTNET_gcServer
-        value: "0"  # Enables single-threaded Workstation GC for small pods (< 1 GB RAM)
+        value: "0"  # Enables single-heap Workstation GC for small pods (< 1 GB RAM)
       - name: DOTNET_GCHeapHardLimitPercent
         value: "75" # Forces GC when heap reaches 384 MB (75% of 512 MB), preventing OOMKill!
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our Kubernetes payment microservice capped at 512 MB RAM on a 32-core node, Server GC spawned 32 dedicated heaps that blew past the cgroup memory limit before GC even triggered, causing random `OOMKilled` Exit Code 137 restarts. We resolved this by configuring `DOTNET_GCHeapHardLimitPercent=75` and setting `DOTNET_gcServer=0`, which pinned the managed heap to a single lightweight workstation thread and eliminated pod evictions entirely."
+    > "For example, in a Kubernetes payment microservice capped at 512 MB RAM on a 32-core node with unconstrained CPU limits, Server GC spawned 32 dedicated heaps that blew past the cgroup memory limit before GC triggered, causing `OOMKilled` Exit Code 137 restarts. We resolved this by configuring `DOTNET_GCHeapHardLimitPercent=75` and setting `DOTNET_gcServer=0`, pinning the managed heap to single-heap Workstation GC and eliminating pod evictions."
 
 * **📌 Why Kubernetes Pods Get `OOMKilled`:**  
-  1. Suppose your physical Kubernetes worker node has **16 CPU cores**, but you configure your pod with a tight memory limit of **512 MB**.
-  2. By default, Server GC sees the physical machine's 16 cores and creates **16 separate memory heaps**!
+  1. Note that .NET Core 3.0+ is cgroup-aware when CPU limits are configured, but if CPU limits are absent or unconstrained on a **16-core** node while memory is capped at **512 MB**, Server GC creates **16 separate memory heaps**!
   3. Server GC is intentionally tuned for high throughput, so it waits longer before triggering a cleanup to save CPU cycles.
   4. With 16 heaps growing simultaneously, total memory usage easily crosses 512 MB *before* Server GC even decides to clean up.
   5. The Linux kernel immediately kills the pod (`OOMKilled` with exit code 137).
@@ -263,7 +262,7 @@ Under the **generational hypothesis**, most objects die shortly after allocation
 
 | GC Mode | Heap Architecture | Throughput vs Latency | When to Use |
 | :--- | :--- | :--- | :--- |
-| **Workstation GC** | Single managed heap; runs on allocating thread | Low memory footprint; short pause times | Client apps, CLI tools, small K8s pods (< 1 GB RAM) |
+| **Workstation GC** | Single managed heap; Gen 0/1 on allocating thread, Gen 2 background | Low memory footprint; short pause times | Client apps, CLI tools, small K8s pods (< 1 GB RAM) |
 | **Server GC** | 1 heap + 1 dedicated GC thread per CPU core | Maximum throughput; scales across cores | Dedicated servers, large K8s pods (> 2 GB RAM) |
 | **Server GC + HeapHardLimit** | Multi-heap bounded by cgroup quota | High throughput without pod OOMKills | Pods with 1–2 GB RAM on large multi-core nodes |
 
@@ -274,13 +273,13 @@ Under the **generational hypothesis**, most objects die shortly after allocation
 * **Why Interviewers Ask It:** Tests whether you actually understand how reference types behave in memory, or if you only know high-level C# syntax.
 
 **⚡ One-line answer**
-**Object layout** means every heap instance carries a 16-byte header consisting of an Object Header and MethodTable Pointer.
+**Object layout** on 64-bit CLR gives every heap instance a 16-byte prefix consisting of an Object Header and MethodTable Pointer.
 
 **🗣️ Spoken answer (30–45 seconds)**
-On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-byte **Object Header** holding lock sync blocks and hash codes, followed by an 8-byte **MethodTable Pointer** directing calls to runtime type metadata. Field data follows immediately, padded by **8-byte alignment** to optimize memory bus reads. Because of this padding, an empty class consumes a **minimum object size** of 24 bytes. In my project, converting small telemetry classes to structs eliminated this 16-byte overhead.
+On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-byte **Object Header** holding a `SyncBlockIndex` (plus thin-lock, hash code, and GC bits), followed by an 8-byte **MethodTable Pointer** directing calls to runtime type metadata. Field data follows immediately, padded by **8-byte alignment** to optimize memory bus reads. Because of this padding, an empty class consumes a **minimum object size** of 24 bytes. Converting high-frequency telemetry classes to structs eliminated this 16-byte overhead in a feed we built.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Object Header** — 8-byte prefix storing sync block indexes and hash codes
+- ⭐ **Object Header** — 8-byte prefix storing a SyncBlockIndex, thin-lock bits, hash code, and GC flags
 - ⭐ **MethodTable Pointer** — 8-byte address referencing type metadata and virtual tables
 - ⭐ **8-byte alignment** — hardware padding aligning objects on 64-bit word boundaries
 - **Minimum object size** — 24-byte baseline allocation for any heap instance
@@ -288,7 +287,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
 - **Readonly struct** — stack-allocated value type avoiding heap object headers entirely
 
 **💻 Code**
-  * **Scenario:** High-frequency equity trading order matching engine (Morgan Stanley / Zerodha) processing 250,000 tick updates/second.
+  * **Scenario:** High-frequency equity trading order matching engine processing 50,000+ tick updates/second.
   * **❌ Bad Production Code (The Trap - Class Object Overhead):**
     ```csharp
     // ❌ ANTI-PATTERN: Wrapping high-throughput messaging DTOs in a Class
@@ -301,7 +300,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
     // MEMORY BREAKDOWN on 64-bit CLR:
     // 8 bytes (Object Header) + 8 bytes (MethodTable) + 4 bytes (int) + 8 bytes (double) + 8 bytes (long) + 4 bytes (padding)
     // = 40 BYTES PER OBJECT!
-    // At 250,000 ticks/sec, this creates 10 MB/sec of heap garbage, forcing 40 Gen 0 GC pauses every minute!
+    // At high tick rates, this creates megabytes of short-lived heap garbage and frequent Gen 0 GC pauses!
     ```
   * **✅ Senior Production Code (The Fix):**
     ```csharp
@@ -312,7 +311,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
     // Stored directly on execution stack or contiguous in memory array. Consumes only 24 bytes (40% smaller)!
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our stock market ticker service handling 250,000 ticks/sec, wrapping tick data in a C# class added 16 bytes of CLR header overhead per object, inflating memory by 66% and triggering constant Gen 0 collections. We switched the DTO to a `readonly record struct`, which eliminated the Object Header and MethodTable pointer entirely, storing pure contiguous data in memory with zero GC allocations."
+    > "In a market ticker service handling high-frequency tick updates, wrapping tick data in a C# class added 16 bytes of CLR header overhead per object, inflating memory and triggering constant Gen 0 collections. Switching the DTO to a `readonly record struct` eliminated the Object Header and MethodTable pointer entirely, storing contiguous data with zero GC allocations."
 
 * **📌 The 3 Memory Components:**  
   1. **Object Header (8 bytes):** Stores internal CLR bookkeeping data—specifically the `SyncBlockIndex` (used when you lock the object via `lock(obj)`), hash code cache, and GC status flags.
@@ -326,7 +325,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
 
 
 **⚠️ Likely follow-up**
-* **The Senior Trap:** Creating millions of small reference-type objects (e.g. `class IntWrapper { public int Value { get; set; } }`) in high-frequency messaging systems. On 64-bit CLR, each reference type has an 8-byte Object Header + 8-byte MethodTable pointer + 8-byte object reference pointer. Storing a 4-byte integer in a class wastes 28 bytes—an 700% memory bloat!
+* **The Senior Trap:** Creating millions of small reference-type objects (e.g. `class IntWrapper { public int Value { get; set; } }`) in high-frequency messaging systems. On 64-bit CLR, each reference type has an 8-byte Object Header + 8-byte MethodTable pointer + 8-byte object reference pointer. Storing a 4-byte integer in a class wastes 28 bytes—a 700% memory bloat!
 * **Interviewer Cross-Question:** *"What exactly is stored inside the 8-byte Object Header (SyncBlockIndex)?"*
 * **Senior Answer:** *"The Object Header stores lock synchronization block indexes (`Monitor.Enter`), the default object hash code once computed, and GC pinning/resurrection bit flags."*
 
@@ -349,11 +348,11 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
 **ArrayPool** is a shared pool of reusable arrays that eliminates repetitive heap allocations and reduces GC pressure.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**ArrayPool** rents reusable contiguous buffers to prevent allocating large byte arrays on the Large Object Heap. Failing to return rented arrays creates a **silent pool leak**, where the pool starves and allocates brand new arrays, eroding performance benefits. Furthermore, forgetting **clearArray: true** on return risks **data bleed**, leaking residual sensitive customer payload bytes to subsequent consumers. In my project, we enforce renting buffers strictly inside try blocks and calling Return in finally blocks to ensure guaranteed return.
+**ArrayPool** rents reusable managed arrays to prevent allocating large byte buffers on the Large Object Heap. Failing to return rented arrays does not cause a permanent leak—the GC still collects them—but it causes **pool depletion** and renewed GC allocation churn as the pool creates fresh managed arrays. Furthermore, forgetting **clearArray: true** on return risks **data bleed**, leaking residual sensitive payload bytes to subsequent consumers. We enforce renting buffers inside `try` blocks and calling `Return` in `finally` blocks.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **ArrayPool** — shared buffer pool renting arrays to avoid allocations
-- ⭐ **Silent pool leak** — unreturned rented array forcing pool to allocate replacements
+- ⭐ **ArrayPool** — shared buffer pool renting managed arrays to avoid allocations
+- ⭐ **Pool depletion** — unreturned rented array forcing pool to allocate replacements and causing GC churn
 - ⭐ **Data bleed** — security exposure from leftover unzeroed bytes in rented buffers
 - **Bucket rounding** — renting arrays rounded up to power-of-two capacity
 - **Large Object Heap (LOH)** — managed heap storing arrays 85,000 bytes or larger
@@ -370,7 +369,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
         int bytesRead = await requestStream.ReadAsync(buffer, 0, 4096);
         
         // BUG 1: If JSON parsing throws an exception, .Return() is NEVER called!
-        // The pool loses the array and must allocate new ones, causing a steady memory leak.
+        // The unreferenced array is collected by GC later, but the pool loses it and must allocate replacements (pool depletion + GC churn).
         var data = JsonSerializer.Deserialize<PaymentWebhookDto>(buffer.AsSpan(0, bytesRead));
         
         // BUG 2: Returning with clearArray: false (default) leaves customer PII in memory!
@@ -398,10 +397,10 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our API gateway handling 8,000 RPS, a junior developer rented buffers from `ArrayPool<byte>.Shared` without a `try/finally` block. Whenever invalid JSON triggered an exception, rented arrays were orphaned, forcing the pool to allocate new buffers continuously and causing a steady memory leak. Wrapping all pool returns in `finally` and passing `clearArray: true` prevented memory leakage and stopped customer PII from leaking across requests."
+    > "In an API gateway handling high webhook volume, a developer rented buffers from `ArrayPool<byte>.Shared` without a `try/finally` block. Whenever invalid JSON threw an exception, rented arrays were never returned—not permanently leaked since GC still collected them, but depleting the pool and causing heavy GC allocation churn. Wrapping returns in `finally` with `clearArray: true` restored pool reuse and stopped PII bleed across requests."
 
 * **⚠️ The Two Production Traps:**  
-  1. **The Silent Memory Leak:** If you rent an array and an unhandled exception occurs before you call `.Return()`, that array is lost forever to the pool. The pool has to create new arrays to replenish itself, causing steady memory growth. Always return in a `finally` block!
+  1. **Pool Depletion & GC Churn:** If you rent a managed array and an unhandled exception skips `.Return()`, the GC eventually collects that array, so it is not permanently leaked—but it is lost to the pool, forcing fresh heap allocations and GC churn. Always return in a `finally` block!
   2. **Data Security Leak:** When you return an array, previous request data might linger in memory. If another user rents that same array, they could read sensitive customer PII! Always specify `ArrayPool<T>.Shared.Return(buffer, clearArray: true)` for sensitive data.
 
 * **✅ Senior Production Code Pattern:**  
@@ -419,7 +418,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
 
 
 **⚠️ Likely follow-up**
-* **The Senior Trap:** (1) Forgetting to return a rented array inside a `finally` block, causing silent native memory starvation where the pool continuously allocates new arrays. (2) Assuming `rented.Length` matches the requested size. `ArrayPool<T>` returns buffers rounded up to powers of 2 (e.g., renting 70,000 bytes returns 131,072 bytes)!
+* **The Senior Trap:** (1) Forgetting to return a rented managed array inside a `finally` block, causing pool depletion and GC churn as the pool allocates fresh arrays. (2) Assuming `rented.Length` matches the requested size. `ArrayPool<T>` returns buffers rounded up to powers of 2 (e.g., renting 70,000 bytes returns 131,072 bytes)!
 * **Interviewer Cross-Question:** *"When MUST you pass `clearArray: true` to `ArrayPool.Return()`?"*
 * **Senior Answer:** *"When the buffer held confidential or sensitive information (passwords, tokens, credit card numbers, encryption keys), or when renting an array of reference types (`ArrayPool<object>`) to ensure objects are un-rooted and eligible for garbage collection."*
 
@@ -441,18 +440,18 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
 **Span<T>** is a stack-only representation of contiguous memory providing zero-allocation slicing over arrays, strings, and native memory.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Span<T>** provides a type-safe contiguous memory view over heap arrays, stackalloc buffers, or unmanaged pointers. The compiler declares it as a **ref struct** to ensure instances live exclusively on the stack, preventing dangling **interior pointer** corruptions if referenced objects move or die. Because ref structs cannot cross asynchronous await points, we use **Memory<T>**, a heap-safe struct holding an array or string that safely traverses async state machines. In my project, using Span for JSON parsing eliminated thousands of string allocations.
+**Span<T>** provides a type-safe contiguous memory view over heap arrays, stackalloc buffers, or unmanaged memory. The compiler declares it as a **ref struct** to ensure instances live exclusively on the stack, preventing dangling **interior pointer** corruptions or multi-word struct tearing. Because ref structs cannot cross asynchronous await points, we use **Memory<T>**, a heap-safe struct that safely traverses async state machines. Using `ReadOnlySpan<char>` in a settlement log parser eliminated millions of string allocations.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Span<T>** — stack-only contiguous memory view enabling zero-allocation slicing
 - ⭐ **ref struct** — compiler constraint ensuring instances reside strictly on execution stack
 - ⭐ **Memory<T>** — heap-safe contiguous memory representation surviving asynchronous await boundaries
-- **Interior pointer** — ref field tracking target addresses directly within memory blocks
-- **Stack tearing** — unsafe torn reads caused by non-atomic multi-word writes
+- **Interior pointer** — managed `ref T` field tracking target addresses directly within memory blocks
+- **Struct tearing** — unsafe non-atomic multi-word `(ref T, int length)` reads if `Span<T>` lived on the heap
 - **Zero-allocation slicing** — sub-segmenting data without allocating new heap memory objects
 
 **💻 Code**
-  * **Scenario:** High-throughput banking reconciliation file parser processing 40 GB of daily settlement logs containing pipe-delimited records: `"2026-03-31|TX109283|INR|45000.50|SUCCESS"`.
+  * **Scenario:** Daily banking reconciliation file parser processing large settlement logs containing pipe-delimited records: `"2026-03-31|TX109283|INR|45000.50|SUCCESS"`.
   * **❌ Bad Production Code (The Trap - Millions of Heap Strings):**
     ```csharp
     // ❌ ANTI-PATTERN: string.Split creates new string objects for every single field on every row!
@@ -483,7 +482,7 @@ On the 64-bit CLR heap, reference types carry a mandatory 16-byte prefix: an 8-b
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our daily financial transaction log parser processing 50 GB of audit files, traditional `string.Split()` was generating 50 million temporary string objects, causing GC pauses that took 45 minutes to complete. We refactored the parser to use `ReadOnlySpan<char>` slices and `decimal.Parse(span)`, which eliminated all heap allocations and slashed processing time down to 3 minutes."
+    > "In a daily financial log parser processing large settlement files, `string.Split()` generated millions of temporary string objects, causing heavy GC pauses. Refactoring the parser to use `ReadOnlySpan<char>` slices and `decimal.Parse(span)` eliminated those heap allocations and cut batch runtime dramatically."
 
 * **📌 Why `Span<T>` is a `ref struct` (The 4 Golden Rules):**  
   * Because `Span<T>` can point directly to stack memory, the compiler guarantees it **can only live on the stack**, never on the managed heap:
@@ -543,11 +542,11 @@ public async Task<string> FetchPayloadAsync(HttpClient client, CancellationToken
 public async Task<byte[]> HashDataAsync(byte[] rawData) =>
     await Task.Run(() => SHA256.HashData(rawData));
 
-// 3. Long-Running Infinite Loop (Dedicated OS Thread - Won't Starve ThreadPool)
+// 3. Long-Running Infinite Loop (Dedicated OS Thread - synchronous blocking loop, OR omit LongRunning for async BackgroundService)
 public Task StartPollingWorkerAsync(CancellationToken ct) =>
-    Task.Factory.StartNew(async () =>
+    Task.Factory.StartNew(() =>
     {
-        while (!ct.IsCancellationRequested) { await PollQueueAsync(ct); await Task.Delay(1000, ct); }
+        while (!ct.IsCancellationRequested) { PollQueueSync(ct); Thread.Sleep(1000); }
     }, ct, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
 ```
 
@@ -746,7 +745,7 @@ Returning Task<IEnumerable<T>> forces the server to buffer all records in RAM be
         Guid accountId, 
         [EnumeratorCancellation] CancellationToken ct)
     {
-        // Emits Transfer-Encoding: chunked over HTTP/2 or HTTP/1.1
+        // Over HTTP/1.1 Kestrel uses chunked encoding; over HTTP/2 it streams via binary DATA frames!
         // Server memory remains locked at < 10 KB regardless of whether 100 or 1,000,000 rows are returned!
         var query = _dbContext.Transactions
             .Where(t => t.AccountId == accountId)
@@ -765,7 +764,7 @@ Returning Task<IEnumerable<T>> forces the server to buffer all records in RAM be
 
 * **📌 Real-World Web API Example:**  
   * When exporting 100,000 transaction records to a client, `Task<IEnumerable<T>>` forces the server to build a giant 50 MB array in memory (polluting Gen 2/LOH).
-  * With `IAsyncEnumerable<T>`, Kestrel streams each record directly over HTTP using `Transfer-Encoding: chunked`:
+  * With `IAsyncEnumerable<T>`, Kestrel streams each record incrementally (using `Transfer-Encoding: chunked` on HTTP/1.1 or binary `DATA` frames on HTTP/2):
 
 * **⚠️ Common Junior Mistake:** Calling `.ToListAsync()` on an EF Core query before returning an `IAsyncEnumerable`, accidentally buffering all records in RAM and completely defeating streaming!
 
@@ -785,7 +784,7 @@ Returning Task<IEnumerable<T>> forces the server to buffer all records in RAM be
 **⚠️ Likely follow-up**
 * **The Senior Trap:** Returning `Task<List<Order>>` for queries returning 100,000 records. The server must fetch all 100,000 rows into server RAM and serialize the entire massive JSON array before the client receives a single byte, causing high memory churn and slow Time-to-First-Byte (TTFB).
 * **Interviewer Cross-Question:** *"How does the browser or HTTP client consume `IAsyncEnumerable<T>` over the wire?"*
-* **Senior Answer:** *"Over HTTP/1.1 or HTTP/2, ASP.NET Core automatically transmits `IAsyncEnumerable<T>` using **Chunked Transfer Encoding** (`Transfer-Encoding: chunked`) or Newline-Delimited JSON (`application/x-ndjson`). The client stream-reads and deserializes individual records incrementally without waiting for the full dataset."*
+* **Senior Answer:** *"Over HTTP/1.1 ASP.NET Core transmits `IAsyncEnumerable<T>` using **Chunked Transfer Encoding** (`Transfer-Encoding: chunked`), and over HTTP/2 or HTTP/3 it streams via native binary `DATA` frames (since `Transfer-Encoding` is forbidden in HTTP/2)—or Newline-Delimited JSON (`application/x-ndjson`)."*
 
 **📊 Quick comparison**
 
@@ -1056,7 +1055,7 @@ Legacy **BlockingCollection<T>** relies on synchronous thread blocking with Moni
             {
                 FullMode = BoundedChannelFullMode.Wait, // Suspends fast producers asynchronously!
                 SingleWriter = false,
-                SingleReader = true // Enables internal lock-free ring buffer optimizations!
+                SingleReader = true // Note: BoundedChannel still uses a Monitor lock around Deque<T> (Unbounded uses lock-free SPSC)
             });
 
         public ValueTask PublishAuditAsync(AuditEvent ev, CancellationToken ct)
@@ -1067,7 +1066,7 @@ Legacy **BlockingCollection<T>** relies on synchronous thread blocking with Moni
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // Async consumer: Zero thread blocking! Wakes up on IOCP signal!
+            // Async consumer: Zero thread blocking! Resumes via ValueTask/Task continuations!
             await foreach (var audit in _channel.Reader.ReadAllAsync(stoppingToken))
             {
                 await PersistAuditToDatabaseAsync(audit, stoppingToken);
@@ -1106,7 +1105,7 @@ Legacy **BlockingCollection<T>** relies on synchronous thread blocking with Moni
 | :--- | :--- | :--- | :--- | :--- |
 | **`BlockingCollection<T>`** | ❌ No (Sync blocking only) | ❌ No | ✅ Yes | Legacy .NET Framework worker threads |
 | **`ConcurrentQueue<T>`** | ❌ No (Requires busy polling) | ❌ No | ❌ Unbounded | Simple thread-safe queue without notifications |
-| **`Channel<T>`** | ✅ Yes (`ReadAllAsync()`) | ✅ Yes | ✅ Yes (`Bounded`) | Modern high-throughput Producer-Consumer |
+| **`Channel<T>`** | ✅ Yes (`ReadAllAsync()`) | Steady-state bounded R/W | ✅ Yes (`Bounded`) | Modern high-throughput Producer-Consumer |
 
 ---
 
@@ -1198,7 +1197,7 @@ app.UseRateLimiter(); // Register before MapControllers()
 
 ---
 
-### Q11 (JPMorgan / Wells Fargo): "What is a Captive Dependency? How does it cause silent data corruption in production, and why does ASP.NET Core not catch it by default in Release mode?"
+### Q11 (JPMorgan / Wells Fargo): "What is a Captive Dependency? How does it cause silent data corruption in production, and why does ASP.NET Core not catch it by default in non-Development environments?"
 
 * **Why Interviewers Ask It:** One of the most common and destructive bugs in enterprise .NET applications.
 
@@ -1206,7 +1205,7 @@ app.UseRateLimiter(); // Register before MapControllers()
 **Captive dependency** means a longer-lived service holds a shorter-lived service, inadvertently extending its lifetime beyond its intended scope.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **captive dependency** occurs when a long-lived Singleton service injects a short-lived **Scoped lifetime** dependency such as EF Core DbContext. Because the Singleton never dies, the injected DbContext is trapped indefinitely, causing cross-thread concurrency crashes and memory leaks from unbounded entity change tracking. While ASP.NET Core enables **ValidateScopes** in Development mode to catch this, Release mode disables it by default for performance. In my project, we enable ValidateScopes and ValidateOnBuild across all environments to fail fast during deployment builds.
+A **captive dependency** occurs when a long-lived Singleton service injects a short-lived **Scoped lifetime** dependency such as EF Core DbContext. Because the Singleton never dies, the injected DbContext is trapped indefinitely, causing cross-thread concurrency crashes and memory leaks from unbounded entity change tracking. ASP.NET Core enables **ValidateScopes** only when `IHostEnvironment.IsDevelopment()` is true (`ASPNETCORE_ENVIRONMENT=Development`). Enabling both `ValidateScopes` and `ValidateOnBuild` catches lifetime bugs at startup across all environments.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Captive dependency** — singleton service holding and prolonging a scoped service lifetime
@@ -1275,7 +1274,7 @@ A **captive dependency** occurs when a long-lived Singleton service injects a sh
   2. **Massive Memory Leak:** DbContext's internal Change Tracker keeps every entity ever queried in memory forever.
   3. **Stale Data:** You keep reading outdated data from the local first-level cache.
 
-* **💡 Why Release Mode Doesn't Catch It:** For maximum startup speed, ASP.NET Core enables `ValidateScopes` **only in Development mode**. In Release mode, scope validation is turned off by default!
+* **💡 Why Production Doesn't Catch It by Default:** For maximum startup speed, ASP.NET Core enables `ValidateScopes` **only when `ASPNETCORE_ENVIRONMENT=Development`** (`IsDevelopment()`). In Staging/Production environments (regardless of Debug vs Release build), scope validation is turned off by default!
 
 * **✅ Senior Production Fix:**  
   ```csharp
@@ -1297,8 +1296,8 @@ A **captive dependency** occurs when a long-lived Singleton service injects a sh
 
 **⚠️ Likely follow-up**
 * **The Senior Trap:** Injecting a Scoped dependency (such as `DbContext`) directly into the constructor of a Singleton service (like a `BackgroundService` or Singleton cache). The Scoped service is "captured" and lives forever as a Singleton! Its `ChangeTracker` never clears, memory leaks continuously, and concurrent requests sharing the DbContext throw `InvalidOperationException: A second operation was started on this context instance before a previous operation completed`.
-* **Interviewer Cross-Question:** *"Why does ASP.NET Core not detect captive dependencies in production Release mode by default?"*
-* **Senior Answer:** *"For maximum runtime performance: verifying service lifetimes on every single dependency injection resolution introduces reflection and dictionary lookup overhead. It is enabled by default in Development mode via `builder.Host.UseDefaultServiceProvider(o => o.ValidateScopes = true)`, but turned off in Release."*
+* **Interviewer Cross-Question:** *"Why does ASP.NET Core not detect captive dependencies in Production by default?"*
+* **Senior Answer:** *"For startup and resolution speed: validating lifetimes on resolution (`ValidateScopes`) and across all descriptors at startup (`ValidateOnBuild`) is enabled by default only when `IsDevelopment()` is true (`ASPNETCORE_ENVIRONMENT=Development`), and turned off in Production unless explicitly enabled via `UseDefaultServiceProvider`."*
 
 **📊 Quick comparison**
 
@@ -1580,7 +1579,7 @@ Modern .NET provides four built-in rate limiters. Fixed Window counts requests i
 
 | Algorithm | Allows Bursts? | Window Boundary Spike Safe? | Best Use Case |
 | :--- | :--- | :--- | :--- |
-| **Fixed Window** | ❌ No | ❌ No (Double traffic spike at boundary) | Simple non-critical APIs, dev prototypes |
+| **Fixed Window** | ✅ Yes (Up to limit + 2x at boundary) | ❌ No (Double traffic spike at boundary) | Simple non-critical APIs, dev prototypes |
 | **Sliding Window** | ❌ No | ✅ Yes (Divides window into segments) | Strict, smoothed API rate limiting |
 | **Token Bucket** | ✅ Yes (Up to token limit) | ✅ Yes (Refills at steady tick rate) | Bursty APIs, user web portals |
 | **Concurrency Limiter**| N/A | N/A (Limits concurrent active executions) | Protecting expensive CPU/GPU AI model jobs |
@@ -1640,7 +1639,7 @@ public async Task<int> CancelStaleOrdersAsync(AppDbContext db, DateTime cutoff)
         .ExecuteUpdateAsync(setter => setter
             .SetProperty(o => o.Status, "Cancelled")
             .SetProperty(o => o.UpdatedAt, DateTime.UtcNow));
-    // Generates: UPDATE Orders SET Status = 'Cancelled', UpdatedAt = UTC_TIMESTAMP WHERE CreatedAt < @p0 AND Status = 'Pending'
+    // Generates: UPDATE Orders SET Status = 'Cancelled', UpdatedAt = SYSUTCDATETIME() WHERE CreatedAt < @p0 AND Status = 'Pending'
 }
 ```
 
@@ -1989,7 +1988,7 @@ Standard **AsNoTracking** disables the **change tracker** snapshot mechanism, ma
 **⚠️ Likely follow-up**
 * **The Senior Trap:** Relying on developers to remember `WHERE IsDeleted = 0` on every query. Eventually, a junior writes a dashboard query without the check, exposing deleted customer data to end users! Global Query Filters enforce the constraint centrally at the ORM engine level.
 * **Interviewer Cross-Question:** *"What happens when navigation properties reference soft-deleted child entities?"*
-* **Senior Answer:** *"Because the child entity is filtered out, EF Core treats the relationship as `null` or empty list. If the relationship is required (non-nullable), accessing it can cause unexpected null reference bugs or failed materialization unless navigation filters are designed consistently."*
+* **Senior Answer:** *"Collection navigations materialize as empty lists rather than `null`, so the real Global Query Filter trap is filtering a **required principal (parent)** entity while querying its **dependent (child)**—causing EF Core's `Possible unintended use of required navigation` warning and dropping child rows via `INNER JOIN` behavior."*
 
 **📊 Quick comparison**
 
@@ -2169,7 +2168,7 @@ Throwing exceptions for expected business failures is an anti-pattern because ex
 
 
 **⚠️ Likely follow-up**
-* **The Senior Trap:** Throwing custom business exceptions (e.g., `throw new InsufficientFundsException()`) for routine business rule failures. Allocating an `Exception` object captures the entire thread call stack trace, forcing CLR kernel transitions. Benchmarks show throwing exceptions in loops degrades API throughput by over 8,000%!
+* **The Senior Trap:** Throwing custom business exceptions (e.g., `throw new InsufficientFundsException()`) for routine business rule failures. When `throw` executes, the CLR captures the thread's call stack frames (and lazily formats them on `.StackTrace`/`.ToString()`), which severely degrades throughput in hot paths.
 * **Interviewer Cross-Question:** *"When SHOULD you use an Exception versus a Result object?"*
 * **Senior Answer:** *"Exceptions must be reserved strictly for **exceptional, unrecoverable technical/infrastructure failures** (e.g. database unreachable, network timeout, corrupted memory). Result objects must be used for **expected business domain outcomes** (e.g. user not found, account locked, invalid discount code)."*
 
@@ -2319,7 +2318,7 @@ To guarantee **API idempotency** on payment and order creation endpoints, client
 | Scope | Mechanism | Blast Radius | When to Choose |
 | :--- | :--- | :--- | :--- |
 | **Single Process** | `ConcurrentDictionary` / `SemaphoreSlim` | Process restarts lose state | Local development / prototypes |
-| **Distributed Microservices**| Redis Distributed Lock (`RedLock`) | High scale; handles concurrent web nodes | Payment APIs, Order Checkout |
+| **Distributed Microservices**| Redis Distributed Lock (`SET NX`) | High scale; handles concurrent web nodes | Payment APIs, Order Checkout |
 | **Database Persistence** | Unique Constraint on `IdempotencyKey` | Ultimate source of truth in SQL | Final financial persistence guard |
 
 ---
@@ -2407,7 +2406,7 @@ DELETE FROM DuplicateRecords WHERE RowNum > 1;
 
 ---
 
-### Q20 (Asked at 95% of Indian MNCs): "Write a query to find the Nth Highest Salary from the Employee table. Explain why `DENSE_RANK()` is preferred over `RANK()`."
+### Q20 (Classic Indian MNC SQL Screen): "Write a query to find the Nth Highest Salary from the Employee table. Explain why `DENSE_RANK()` is preferred over `RANK()`."
 
 * **Why Interviewers Ask It:** The universal litmus test query in Indian technical interviews.
 
@@ -2689,7 +2688,7 @@ Traversing an organizational chart requires a **recursive CTE**. It begins with 
 - ⭐ **Recursive member** — iterative query joining parent CTE results to child records
 - **MAXRECURSION hint** — query safety option limiting recursion depth to prevent infinite loops
 - **Hierarchy depth tracking** — computed level counter incremented at each recursive traversal step
-- **Breadth-first search** — traversing hierarchy levels sequentially using queue-based relational evaluation
+- **Depth-first traversal** — default SQL Server recursive CTE execution order via Index Spool worktable (use outer `ORDER BY` for breadth-first)
 
 **💻 Code**
   * **Scenario:** Goldman Sachs Global HR Organizational Chart: generating the full management hierarchy tree and reporting depth for 38,000 employees under the Chief Executive Officer (CEO).
@@ -2916,7 +2915,7 @@ When a non-clustered index fulfills a WHERE filter but lacks required SELECT col
 **⚠️ Likely follow-up**
 * **The Senior Trap:** Adding all queried columns into the primary index key (`CREATE INDEX IX ON Table(Col1, Col2, Col3)`). Putting columns in the index key bloats every root and intermediate node of the B-Tree, drastically reducing index density. Always put non-filter columns in the `INCLUDE` clause!
 * **Interviewer Cross-Question:** *"What is the tipping point where SQL Server abandons an Index Seek with Key Lookup in favor of a full Table Scan?"*
-* **Senior Answer:** *"The tipping point typically occurs when the query matches between **5% to 10%** of total table rows. Because Key Lookups require random disk I/O to read the clustered page for every matched row, the optimizer calculates that sequential scanning the entire table is faster than performing thousands of random lookups."*
+* **Senior Answer:** *"The tipping point occurs when random Key Lookups would read more pages than a sequential scan—roughly **25% to 33% of table pages**, which for typical narrow rows works out to about **~1% to 5% of total table rows**."*
 
 **📊 Quick comparison**
 
@@ -2989,7 +2988,7 @@ When a non-clustered index fulfills a WHERE filter but lacks required SELECT col
 **Index maintenance** means defragmenting B-tree pages via REORGANIZE for light fragmentation or REBUILD for severe structural degradation.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Managing **logical fragmentation** requires selecting the right maintenance operation. An **index reorganize** runs entirely online, physically reordering and compacting leaf pages in-place with minimal transaction log overhead, making it ideal for fragmentation between 5% and 30%. When fragmentation exceeds 30%, an **index rebuild** drops and recreates the entire B-tree structure, applying fill factors and automatically updating column statistics with a full scan. In my project, automating maintenance to reorganize under 30% and rebuild during off-peak windows eliminated lock contention while keeping query plans optimal.
+Managing **logical fragmentation** requires selecting the right maintenance operation. An **index reorganize** runs entirely online, physically reordering and compacting leaf pages in-place with minimal transaction log overhead, making it ideal for fragmentation between 5% and 30%. When fragmentation exceeds 30%, an **index rebuild** recreates the B-tree structure, reapplies fill factors, and updates **that index's statistics** with a full scan (while leaving standalone column statistics unchanged). Automating reorganize under 30% and rebuild above 30% during maintenance windows kept query plans optimal without blocking traffic.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Index reorganize** — online, low-impact maintenance defragmenting and compacting leaf pages in-place
@@ -3049,7 +3048,7 @@ Managing **logical fragmentation** requires selecting the right maintenance oper
 | **Handling nullable columns in indexed searches (`ISNULL(col, '') = 'Val'`)** | **SARGable Disjunction or Filtered Index** (`col = 'Val'`) | `ISNULL(col, default)` is Non-SARGable and triggers a full table scan on every execution. | Write `WHERE col = 'Val' OR (col IS NULL AND @Param = '')` or create a filtered index where `col IS NOT NULL`. |
 | **Intermittent slow query execution caused by Parameter Sniffing** | `OPTION (OPTIMIZE FOR UNKNOWN)` or `OPTION (RECOMPILE)` | SQL Server generates a plan based on the first parameter passed (e.g. 1 row), which causes timeouts when executed with 500,000 rows. | Append `OPTION (OPTIMIZE FOR UNKNOWN)` to use average density vector statistics; use `OPTION (RECOMPILE)` for rare heavy reports. |
 | **Diagnosing top CPU-burning queries in production** | `sys.dm_exec_query_stats` cross applied with `sys.dm_exec_sql_text` | Direct in-memory engine view; reveals queries consuming the highest cumulative CPU time without running SQL Profiler. | Query DMVs ordered by `total_worker_time / execution_count DESC` to pinpoint rogue statements. |
-| **Diagnosing live blocking and deadlocks in production** | `sys.dm_exec_requests` filtering on `blocking_session_id <> 0` | Zero-impact DMV query that instantly pinpoints the root blocker SPID, victim SPID, wait resource, and lock type (`LCK_M_X`). | Identify root blocker session ID; inspect its running SQL statement; kill session if critical or fix missing indexes. |
+| **Diagnosing live blocking and deadlocks in production** | `sys.dm_exec_requests` + `sys.dm_exec_sessions` | Zero-impact DMV query tracing both blocked waiters (`blocking_session_id <> 0`) and idle root blockers (`blocking_session_id = 0`). | Identify root blocker session ID; inspect its running/most recent SQL statement; kill session if critical or fix missing indexes. |
 
 ---
 
@@ -3091,16 +3090,20 @@ END;
 
 ##### Snippet 3: Identifying Live Production Blockers via DMVs (5-15 Lines)
 ```sql
--- Scenario: Rapid production triage of locked/blocked sessions and wait types
-SELECT 
-    r.session_id AS BlockedSpid,
-    r.blocking_session_id AS LeadBlockerSpid,
+-- Scenario: Rapid production triage of blocked sessions and root head blockers (including idle uncommitted blockers)
+SELECT
+    s.session_id AS Spid,
+    ISNULL(r.blocking_session_id, 0) AS LeadBlockerSpid,
+    CASE WHEN ISNULL(r.blocking_session_id, 0) = 0 THEN 'HEAD BLOCKER' ELSE 'BLOCKED' END AS Role,
     r.wait_type AS WaitType,
     r.wait_time / 1000.0 AS WaitSeconds,
-    t.text AS BlockedQueryText
-FROM sys.dm_exec_requests r
-CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t
-WHERE r.blocking_session_id <> 0;
+    t.text AS QueryText
+FROM sys.dm_exec_sessions s
+LEFT JOIN sys.dm_exec_requests r ON s.session_id = r.session_id
+LEFT JOIN sys.dm_exec_connections c ON s.session_id = c.session_id
+OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) t
+WHERE ISNULL(r.blocking_session_id, 0) <> 0
+   OR s.session_id IN (SELECT blocking_session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0);
 ```
 
 ---
@@ -3255,15 +3258,18 @@ To troubleshoot production database degradation, we interrogate **Dynamic Manage
     CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st
     ORDER BY AvgCpuMicroseconds DESC;
 
-    -- 2. Identify Real-Time Active Blocking Sessions
-    SELECT 
-        r.session_id AS BlockedSpid,
-        r.blocking_session_id AS BlockingSpid,
+    -- 2. Identify Real-Time Active Blocking Sessions & Root Blockers
+    SELECT
+        s.session_id AS Spid,
+        ISNULL(r.blocking_session_id, 0) AS BlockingSpid,
         r.wait_type, r.wait_time AS WaitDurationMs,
-        st.text AS BlockedQueryText
-    FROM sys.dm_exec_requests r
-    CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) st
-    WHERE r.blocking_session_id <> 0;
+        st.text AS QueryText
+    FROM sys.dm_exec_sessions s
+    LEFT JOIN sys.dm_exec_requests r ON s.session_id = r.session_id
+    LEFT JOIN sys.dm_exec_connections c ON s.session_id = c.session_id
+    OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) st
+    WHERE ISNULL(r.blocking_session_id, 0) <> 0
+       OR s.session_id IN (SELECT blocking_session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0);
     ```
   * **🗣️ What to Say in the Interview:**  
     > "Never run SQL Profiler in production. I immediately query `sys.dm_exec_requests` filtered by `blocking_session_id <> 0` to pinpoint who is holding locks and their wait types (`LCK_M_X`, `PAGEIOLATCH_SH`). For historical query tuning, I query `sys.dm_exec_query_stats` ordered by `total_worker_time / execution_count` to find the exact queries driving CPU spikes."
@@ -3489,9 +3495,9 @@ Enabling **Read Committed Snapshot Isolation (RCSI)** ensures readers do not tak
     ```
   * **✅ Senior Production Architecture (The RCSI Fix):**
     ```sql
-    -- ✅ SENIOR FIX: Enable Read Committed Snapshot Isolation at database level
+    -- ✅ SENIOR FIX: Enable Read Committed Snapshot Isolation cleanly in a maintenance window
     ALTER DATABASE FinancialLedgerDB 
-    SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+    SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;
     -- Readers do NOT take Shared locks! Writers do NOT take locks against readers!
     -- Readers read committed row versions stamped in the TempDB Version Store! Zero blocking!
     ```
@@ -3522,7 +3528,7 @@ Enabling **Read Committed Snapshot Isolation (RCSI)** ensures readers do not tak
 **Lock escalation** means converting many fine-grained row or page locks into a single table lock when exceeding approximately 5,000 locks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-To conserve memory, SQL Server triggers **lock escalation** when a statement acquires more than the **5,000 lock threshold** on a table. The engine escalates thousands of granular row locks into an **exclusive table lock (X)**, blocking all concurrent transactions from accessing the table. To prevent blocking production APIs during bulk purges, we implement **chunked batch deletion** using WHILE loops with TOP (4000). In my project, chunking multi-million row deletions into 4,000-row transactions kept lock counts below escalation thresholds, allowing normal customer traffic to proceed uninterrupted.
+To conserve memory, SQL Server triggers **lock escalation** when a statement acquires more than the **5,000 lock threshold** on a table or partition. The engine escalates fine-grained row locks into a **table lock** (`X` for writes, or `S` for `REPEATABLE READ`/`SERIALIZABLE` `SELECT`s—or a partition lock under `LOCK_ESCALATION = AUTO`). Chunking multi-million row deletions into 4,000-row batches kept lock counts below the threshold so concurrent traffic ran uninterrupted.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Lock escalation** — converting fine-grained row or page locks into table-level locks

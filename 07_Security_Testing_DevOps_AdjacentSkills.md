@@ -13,7 +13,7 @@
 **OpenID Connect** is an identity protocol layered on OAuth2 to provide authentication, whereas OAuth2 provides delegated resource authorization.
 
 **🗣️ Spoken answer (30–45 seconds)**
-We strictly separate identity from access. **OpenID Connect** is an identity verification protocol providing user authentication via ID tokens for client profiles. In contrast, **OAuth2** is a delegated authorization framework issuing scoped access tokens for APIs without sharing user credentials. The **JSON Web Token**, a digitally signed container format carrying identity and permission claims, serves as our access token. APIs treat this as a **Bearer token**, a security credential granting access to whoever presents it over TLS, validating the asymmetric signature against identity provider endpoints without calling databases.
+We strictly separate identity from access. **OpenID Connect** is an identity verification protocol providing user authentication via `id_token`s for client profiles. In contrast, **OAuth2** is a delegated authorization framework issuing scoped access tokens (which may be JWTs or opaque reference tokens) for APIs without sharing user credentials. A **JSON Web Token** is a compact, URL-safe token format—most commonly a signed JWS, though encrypted JWE and unsecured variants also exist. APIs treat a JWT access token as a **Bearer token**, a credential granting access to whoever possesses and presents it, so TLS is mandatory on the wire while the API verifies the signature against the identity provider's discovery keys.
 
 **🧠 Memory hook**
   * **OpenID Connect (Your Indian Passport / Aadhaar Card):** 
@@ -25,10 +25,10 @@ We strictly separate identity from access. **OpenID Connect** is an identity ver
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **OpenID Connect** — identity verification protocol providing user authentication via ID tokens
-- ⭐ **OAuth2** — delegated authorization framework issuing scoped access tokens for APIs
-- ⭐ **JSON Web Token** — digitally signed container format carrying identity and permission claims
-- **Bearer token** — security credential granting access to whoever presents it over TLS
-- **ID token** — cryptographically signed token consumed by clients for identity verification
+- ⭐ **OAuth2** — delegated authorization framework issuing scoped access tokens (JWT or opaque) for APIs
+- ⭐ **JSON Web Token** — compact URL-safe token format (signed JWS, encrypted JWE, or unsecured) carrying claims
+- **Bearer token** — security credential granting access to whoever possesses and presents it (requires TLS in transit)
+- **ID token** — OIDC JWT consumed by clients for identity verification
 - **Access token** — credential presented to APIs to authorize specific requested operations
 
 ```mermaid
@@ -110,9 +110,9 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
 **🎯 Terms the interviewer listens for**
   * **Authentication Middleware (`UseAuthentication`):** ASP.NET Core pipeline component that extracts credentials, invokes registered authentication handlers (`JwtBearerHandler`), and builds the security context.
   * **`TokenValidationParameters`:** The core configuration object defining cryptographic validation thresholds (`ValidateIssuer`, `ValidateAudience`, `ValidateLifetime`, `ClockSkew = TimeSpan.Zero`).
-  * **`ClaimsPrincipal` & `ClaimsIdentity`:** The .NET identity architecture where a security principal aggregates one or more identity claims representing identity and roles.
+  * **`ClaimsPrincipal` & `ClaimsIdentity`:** The .NET security model where a `ClaimsPrincipal` aggregates one or more `ClaimsIdentity` objects, each containing individual `Claim` key-value statements representing identity and roles.
   * **Authorization Middleware (`UseAuthorization`):** The pipeline gatekeeper evaluating policy rules and requirement handlers, returning `401 Unauthorized` (identity absent/invalid) or `403 Forbidden` (insufficient privileges).
-  * **JWKS (JSON Web Key Set) Endpoint:** The standardized OpenID discovery endpoint (`/.well-known/openid-configuration/jwks`) publishing public RSA/EC keys used by APIs to verify signatures without manual key coordination.
+  * **JWKS (JSON Web Key Set) Endpoint:** The public-key endpoint advertised via `jwks_uri` inside the OpenID discovery document (`/.well-known/openid-configuration`), allowing APIs to verify signatures without manual key coordination.
 
 **💻 Code**
 * **The Scenario:** A multi-tenant banking platform where customers from Tenant A must never access records belonging to Tenant B, enforced via custom authorization policies.
@@ -127,7 +127,7 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
   app.UseAuthentication();
 
   // CRITICAL BUG 2: Default ClockSkew is 5 minutes!
-  // Expired tokens remain valid for a full 300 seconds after revocation!
+  // Expired tokens remain valid for a full 300 seconds past their expiration (exp) timestamp!
   ```
 * **✅ Senior Production Code (Custom Requirement Handler with Tenant Validation):**
   ```csharp
@@ -170,13 +170,13 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
 | Feature | HS256 (Symmetric Shared Secret) | RS256 (Asymmetric Public/Private Key) |
 | :--- | :--- | :--- |
 | **How it Works** | The **exact same secret key** is used to both sign and verify tokens. | The IDP signs with a **Private Key**; APIs verify with a **Public Key**. |
-| **Security Risk in Microservices** | **Extreme Hazard:** Every microservice must hold the secret key. If a junior developer logs or leaks the secret in one service, attackers can forge admin tokens across the entire company! | **Industry Standard:** Microservices only possess the IDP's public key (fetched automatically from `/.well-known/openid-configuration/jwks`). Compromising an API reveals nothing to forge tokens. |
+| **Security Risk in Microservices** | **Extreme Hazard:** Every microservice must hold the secret key. If a junior developer logs or leaks the secret in one service, attackers can forge admin tokens across the entire company! | **Industry Standard:** Microservices only possess the IDP's public key (fetched automatically via `jwks_uri` from `/.well-known/openid-configuration`). Compromising an API reveals nothing to forge tokens. |
 | **Enterprise Fit** | Monoliths with only 1 backend service. | Enterprise Microservices & Cloud Architectures. |
 
 **🎯 Terms the interviewer listens for**
   * **Symmetric HMAC-SHA256 (HS256):** Cryptographic signing algorithm using a single shared secret for both generation and verification; unacceptable in multi-service distributed architectures.
   * **Asymmetric RSA-SHA256 (RS256):** Public-key cryptography algorithm where the authentication authority keeps the private key confidential and publishes the public key for stateless verification.
-  * **ECDSA (ES256):** Elliptic Curve Digital Signature Algorithm providing equivalent 128-bit cryptographic security to RSA-3072 with substantially smaller key sizes and lower CPU verification costs.
+  * **ECDSA (ES256):** Elliptic Curve Digital Signature Algorithm providing ~128-bit security comparable to RSA-3072 with substantially smaller key/signature sizes and faster signing, though RSA signature verification is faster on CPU than ECDSA verification.
   * **Key Rollover / Invalidation:** The scheduled rotation of cryptographic keys facilitated by `kid` (Key ID) headers in the JWT and automatic refresh from the IDP JWKS endpoint.
 
 **💻 Code**
@@ -212,17 +212,17 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
 * **The Problem:** By design, JWTs are completely stateless. Once issued, a JWT remains valid until its expiration timestamp (`exp`), even if the user logs out, changes their password, or gets terminated by HR!
 * **Enterprise Solution (Hybrid Revocation Pattern):**
   1. **Short Lifetimes:** Keep Access Tokens short-lived (typically **5 to 15 minutes**). Use Refresh Tokens stored securely in `HttpOnly, Secure, SameSite=Strict` cookies to silently fetch new tokens.
-  2. **Redis Blacklist for Instant Logout:**
-     * Every JWT contains a unique claim: `jti` (JWT ID / UUID).
-     * When a user logs out or is revoked, write the token's `jti` into **Redis** with a Time-To-Live (TTL) equal to the remaining lifespan of that specific token.
-     * An ASP.NET Core custom middleware or `OnTokenValidated` event performs a sub-millisecond Redis check: if the `jti` exists in the blacklist, reject the request with `401 Unauthorized`.
-     * Once the token expires naturally, Redis auto-evicts the key—keeping the blacklist memory footprint minimal!
+  2. **Redis Denylist for Instant Logout & Account-Wide Revocation:**
+     * Every JWT contains a unique `jti` (JWT ID) and `sub` / `iat` claims.
+     * On single-session logout, write the token's `jti` into **Redis** with a TTL equal to the token's remaining lifespan. On password reset or account compromise, write a user-level `revoked_before:{sub}` timestamp to invalidate all tokens whose `iat` precedes it.
+     * An `OnTokenValidated` hook performs a sub-millisecond Redis check against both `denylist:jti:{jti}` and `revoked_before:{sub}`, rejecting matches with `401 Unauthorized`.
+     * **SPOF Resilience Policy:** Always configure Redis HA (Cluster/Sentinel) with short timeouts and choose an explicit failure mode—**fail-closed** (reject with `401`/`503` if Redis is unreachable, standard for banking/PII) vs **fail-open** (allow short-lived tokens with alerting when availability outweighs revocation SLA).
 
 **🎯 Terms the interviewer listens for**
   * **Short-Lived Access Token:** An ephemeral bearer token (5–15 minute lifetime) that limits the exposure window if intercepted by an attacker.
-  * **Refresh Token Rotation (RTR):** A security mechanism where every token refresh exchange invalidates the old refresh token and issues a brand-new cryptographically random refresh token.
-  * **Token Family Revocation / Reuse Detection:** An automated breach-detection protocol; if a previously consumed refresh token is presented, the IDP suspects token theft and invalidates the entire chain of active sessions for that user.
-  * **`jti` (JWT ID) Denylist / Blacklist:** Utilizing the standard `jti` claim stored in an in-memory Redis cluster with a Time-To-Live (TTL) matching the token's remaining lifetime to achieve instantaneous token invalidation.
+  * **Refresh Token Rotation (RTR):** A security mechanism (RFC 9700 / OAuth 2.1) where every token refresh exchange invalidates the old refresh token and issues a brand-new cryptographically random refresh token.
+  * **Token Family Revocation / Reuse Detection:** An automated breach-detection protocol; if a previously consumed refresh token is presented, the IDP suspects token theft and invalidates the entire **token family** (the lineage of tokens issued from that login session).
+  * **`jti` Denylist & `revoked_before` (`sub` + `iat`):** Checking per-token `jti` keys for single-session logout alongside a user-level `revoked_before` timestamp (`iat < revoked_before`) in Redis to revoke all active sessions on password change or compromise.
   * **Cookie Hardening (`HttpOnly; Secure; SameSite=Strict`):** Defense-in-depth browser cookie attributes preventing JavaScript cross-site reading (`HttpOnly`), enforcing TLS-only transport (`Secure`), and prohibiting cross-origin submission (`SameSite=Strict`).
 
 **💻 Code**
@@ -243,16 +243,28 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
                   var db = redis.GetDatabase();
 
                   var jti = context.Principal?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
+                  var sub = context.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+                  var iatStr = context.Principal?.FindFirst(JwtRegisteredClaimNames.Iat)?.Value;
                   if (string.IsNullOrEmpty(jti))
                   {
                       context.Fail("Token missing mandatory JTI claim.");
                       return;
                   }
 
-                  // Sub-millisecond in-memory blacklist check
+                  // Sub-millisecond Redis check: per-token JTI denylist + user-level revoked_before (sub + iat)
                   if (await db.KeyExistsAsync($"denylist:jti:{jti}"))
                   {
                       context.Fail("Token has been revoked by security logout.");
+                      return;
+                  }
+
+                  if (!string.IsNullOrEmpty(sub) && long.TryParse(iatStr, out var iat))
+                  {
+                      var revokedBefore = (long?)await db.StringGetAsync($"revoked_before:{sub}");
+                      if (revokedBefore.HasValue && iat < revokedBefore.Value)
+                      {
+                          context.Fail("All user tokens issued before password/security reset are revoked.");
+                      }
                   }
               }
           };
@@ -276,7 +288,7 @@ When an incoming request with a `Bearer <token>` header hits an ASP.NET Core API
   }
   ```
 * **🗣️ What to Say in the Interview:**
-  > *"To revoke inherently stateless JWTs without killing API throughput, we use a hybrid revocation pattern: Access tokens are kept short-lived (10 minutes) and verified statelessly in memory. Upon emergency logout, we extract the unique `jti` claim and push it into a Redis denylist with a TTL matching only the token's remaining lifespan. The `OnTokenValidated` hook checks this in sub-milliseconds, giving us immediate revocation with zero relational database overhead."*
+  > *"To revoke inherently stateless JWTs without killing API throughput, we use a hybrid revocation pattern: Access tokens are kept short-lived (10 minutes) and verified statelessly. For single-session logout, we write the `jti` into a Redis denylist with a TTL matching the remaining lifespan; for password resets or account compromise, we store a `revoked_before:{sub}` timestamp to reject any token with an older `iat`. Our Redis cluster runs in HA with an explicit fail-closed policy on banking/PII routes."*
 
 ---
 
@@ -344,28 +356,28 @@ Because single-page applications are a **public client**, an application running
 **Defense-in-depth** means layering multiple defensive controls like parameterized queries, CSP headers, and CORS restrictions to stop web exploits.
 
 **🗣️ Spoken answer (30–45 seconds)**
-We enforce a defense-in-depth strategy across web layers. To govern API access, browsers enforce **Cross-Origin Resource Sharing**, a browser security mechanism controlling which external domains access backend resources. To eradicate **SQL injection**, which is an exploit injecting malicious syntax into queries to alter database execution, we mandate parameterized queries and Entity Framework Core abstractions. Against **Cross-Site Scripting**, an attack injecting malicious executable scripts into another user's browser session, we implement strict output encoding and Content Security Policy headers, preventing unauthorized script execution and token theft.
+We enforce a defense-in-depth strategy across web layers. To govern cross-origin response reads, browsers enforce **Cross-Origin Resource Sharing**, an HTTP-header mechanism controlling which external origins (`scheme + host + port`) can read backend responses. To eradicate **SQL injection**, an exploit injecting malicious syntax into queries to alter database execution, we mandate parameterized queries and Entity Framework Core abstractions. Against **Cross-Site Scripting**, an attack injecting malicious executable scripts into another user's browser session, we implement strict HTML output encoding and Content Security Policy headers to stop unauthorized script execution and token theft.
 
 **🧠 Memory hook**
-  * **CORS (The Visitor Badge Policy):** Prevents random unauthorized websites from secretly making requests to your internal intranet APIs using the user's browser credentials.
+  * **CORS (The Visitor Badge Policy):** Prevents untrusted websites from reading responses from your public or internal APIs inside a user's browser.
   * **SQL Injection (The Pre-Printed Banking Form):** Instead of writing a free-text letter where someone can write *"Transfer ₹100; also delete all records;"*, you use a pre-printed form with fixed parameter boxes that treat text purely as data, never as executable SQL commands!
-  * **XSS (Sanitizing Mail Packages):** Scanning and stripping harmful scripts before displaying user-submitted comments on your website so other users' browsers aren't hijacked.
+  * **XSS (Sanitizing Mail Packages):** Encoding or sanitizing untrusted input before rendering user-submitted comments on your website so other users' browsers aren't hijacked.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Cross-Origin Resource Sharing** — browser security mechanism controlling which external domains access backend resources
+- ⭐ **Cross-Origin Resource Sharing** — HTTP-header mechanism controlling which external origins (`scheme + host + port`) may read backend responses
 - ⭐ **SQL injection** — exploit injecting malicious syntax into queries to alter database execution
 - ⭐ **Cross-Site Scripting** — attack injecting malicious executable scripts into another user's browser session
-- **Preflight OPTIONS** — automated probe sent by browsers verifying server permissions before requests
+- **Preflight OPTIONS** — automated probe sent by browsers verifying server permissions before non-simple requests
 - **Parameterized query** — database query treating user inputs strictly as typed data parameters
-- **Content Security Policy** — HTTP header restricting domains allowed to execute client scripts
+- **Content Security Policy** — HTTP header restricting origins allowed to execute client scripts
 
 **💻 Code**
 * **The Scenario:** A public Web API processing financial search queries and customer profile updates.
 * **❌ Bad Production Architecture / Code (The Security Swiss-Cheese Anti-Pattern):**
   ```csharp
-  // JUNIOR ANTI-PATTERN 1: Permissive CORS allowing cross-origin credential theft
+  // JUNIOR ANTI-PATTERN 1: Wildcard CORS lets any untrusted site read responses from unauthenticated/internal APIs
   builder.Services.AddCors(p => p.AddDefaultPolicy(b => 
-      b.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader())); // CSRF Hazard!
+      b.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
 
   // JUNIOR ANTI-PATTERN 2: SQL Injection via string interpolation
   var users = await _dbContext.Users
@@ -421,7 +433,7 @@ We write deterministic integration tests using **WebApplicationFactory**, an in-
 
 **🧠 Memory hook**
   * Testing against an **In-Memory SQLite database** is like practicing cricket on a flat marble living room floor—it bounces easily, but it gives you zero preparation for a real turf pitch!
-  * In-memory SQLite does not support SQL Server stored procedures, table locking, rowversion concurrency, CTEs, or JSON columns.
+  * In-memory SQLite does not support SQL Server stored procedures, table/row locking semantics, `rowversion` concurrency tokens, or full T-SQL dialect parity (even though modern SQLite does support CTEs and JSON functions).
   * **Senior Standard:** Use `WebApplicationFactory` combined with **Testcontainers** to spin up a real, temporary Dockerized SQL Server or Postgres instance for 100% dialect fidelity.
 
 **🎯 Terms the interviewer listens for**
@@ -456,7 +468,11 @@ We write deterministic integration tests using **WebApplicationFactory**, an in-
 
       public async Task InitializeAsync()
       {
-          await _dbContainer.StartAsync(); // Spins up throwaway Docker SQL Server in ~3 seconds
+          await _dbContainer.StartAsync(); // Spins up throwaway Docker SQL Server (~15–30 seconds once per fixture)
+
+          using var scope = Services.CreateScope();
+          var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+          await db.Database.MigrateAsync(); // Apply EF Core migrations before running tests
       }
 
       protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -504,7 +520,7 @@ We write deterministic integration tests using **WebApplicationFactory**, an in-
   }
   ```
 * **🗣️ What to Say in the Interview:**
-  > *"We avoid EF Core's InMemory provider because it masks SQL Server transactions, CTEs, and row-version concurrency exceptions. Instead, our integration test suite combines `WebApplicationFactory` with Testcontainers to launch real Dockerized SQL Server instances. We override service descriptors to stub external payment gateways, guaranteeing 100% database dialect fidelity with sub-second in-memory HTTP execution."*
+  > *"We avoid EF Core's InMemory provider because it masks SQL Server transactions, table locking, and `rowversion` concurrency exceptions. Instead, our integration test suite combines `WebApplicationFactory` with Testcontainers to launch real Dockerized SQL Server instances and run `MigrateAsync()` once per fixture. We override service descriptors to stub external payment gateways, guaranteeing 100% database dialect fidelity with fast in-memory HTTP execution."*
 
 ---
 
@@ -530,28 +546,21 @@ We write deterministic integration tests using **WebApplicationFactory**, an in-
   [CollectionDefinition("SharedDatabaseCollection")]
   public class SharedDatabaseCollection : ICollectionFixture<IntegrationTestWebAppFactory>
   {
-      // Serializes all test classes in this collection to prevent parallel table collisions
+      // Serializes all test classes in this collection; Respawner is initialized once on IntegrationTestWebAppFactory
   }
 
   [Collection("SharedDatabaseCollection")]
   public class PaymentIntegrationTests : IAsyncLifetime
   {
       private readonly IntegrationTestWebAppFactory _factory;
-      private Respawner _respawner = default!;
 
       public PaymentIntegrationTests(IntegrationTestWebAppFactory factory) => _factory = factory;
 
       public async Task InitializeAsync()
       {
-          // Initializes Respawn checkpointer once
-          _respawner = await Respawner.CreateAsync(_factory.GetDbConnectionString(), new RespawnerOptions
-          {
-              TablesToIgnore = new[] { "__EFMigrationsHistory" },
-              SchemasToInclude = new[] { "dbo" }
-          });
-
-          // High-speed cleanup in 15ms using intelligent reverse foreign-key DELETEs!
-          await _respawner.ResetAsync(_factory.GetDbConnectionString());
+          // Reuse the single Respawner instance created once in IntegrationTestWebAppFactory.InitializeAsync()
+          // High-speed cleanup in ~15ms using intelligent reverse foreign-key DELETEs!
+          await _factory.ResetDatabaseAsync();
       }
 
       public Task DisposeAsync() => Task.CompletedTask;
@@ -671,7 +680,7 @@ Kubernetes separates process health from traffic readiness. A **liveness probe**
 
 | Probe | Purpose | Action on Failure | What it Should Check |
 | :--- | :--- | :--- | :--- |
-| **Liveness Probe** (`/healthz/live`) | Checks if the internal process is responsive or deadlocked. | Kubernetes **kills the container and spins up a new pod**. | Only internal process responsiveness. **NEVER check external databases or message brokers here!** |
+| **Liveness Probe** (`/healthz/live`) | Checks if the internal process is responsive or deadlocked. | Kubelet **kills and restarts the container inside the existing Pod**. | Only internal process responsiveness. **NEVER check external databases or message brokers here!** |
 | **Readiness Probe** (`/healthz/ready`) | Checks if the pod can actively process incoming user requests. | Kubernetes **removes the pod from the Load Balancer Service** (keeps it running). | Downstream connectivity (SQL Server database connection pool, Redis cache ping, RabbitMQ reachability). |
 
 **💻 Code**
@@ -686,7 +695,7 @@ Kubernetes separates process health from traffic readiness. A **liveness probe**
     periodSeconds: 5
     failureThreshold: 2
   # CATASTROPHE: During a 15-second DB network hiccup, all 50 pods fail liveness!
-  # Kubelet restarts all 50 pods simultaneously, hammering the rebooting DB with 50 connection storms!
+  # Kubelet restarts all 50 API containers simultaneously, hammering the rebooting DB with 50 connection storms!
   ```
 
 * **✅ Senior Production Configuration (Independent Liveness, Readiness & Startup Probes):**
@@ -713,7 +722,7 @@ Kubernetes separates process health from traffic readiness. A **liveness probe**
             initialDelaySeconds: 5
             periodSeconds: 5
             failureThreshold: 12
-          # 2. Liveness Probe: Strictly process pulse. If thread pool deadlocked, restart pod.
+          # 2. Liveness Probe: Strictly process pulse. If thread pool deadlocked, restart container.
           livenessProbe:
             httpGet:
               path: /healthz/live
@@ -766,7 +775,7 @@ app.MapHealthChecks("/healthz/ready", new HealthCheckOptions
 **Blue-green deployment** means running two identical production environments to enable instantaneous zero-downtime cutovers and fast rollbacks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-We achieve zero-downtime releases using progressive deployment strategies. A **Blue-green deployment** means a zero-downtime release methodology running two identical production environments with router cutover. It enables instantaneous traffic switching and immediate rollbacks. For critical APIs, we prefer a **Canary release**, which is a progressive delivery strategy routing a small percentage of production traffic to test telemetry before full rollout. Furthermore, we decouple deployments from feature releases using **feature flags**, runtime toggles enabling conditional activation of code paths without redeploying binaries, allowing dark launches and immediate kill-switches.
+We achieve zero-downtime releases using progressive deployment strategies. A **Blue-green deployment** is a zero-downtime release strategy running two identical production environments with router cutover. It enables instantaneous traffic switching and immediate rollbacks. For critical APIs, we prefer a **Canary release**, which is a progressive delivery strategy routing a small percentage of production traffic to test telemetry before full rollout. Furthermore, we decouple deployments from feature releases using **feature flags**, runtime toggles enabling conditional activation of code paths without redeploying binaries, allowing dark launches and immediate kill-switches.
 
 **🧠 Memory hook**
   * **Blue-Green (Switching Tracks):** You have two parallel railway tracks. Blue is active. You test a new train completely on Green. Once verified, you pull the track switch—all incoming trains immediately run on Green. If anything squeaks, you flip the switch back to Blue in 1 second.
@@ -782,8 +791,8 @@ We achieve zero-downtime releases using progressive deployment strategies. A **B
 
 **💻 Code**
 * **The Scenario:** Deploying an upgraded Payment Ingestion engine (v2) on Kubernetes during high-volume business hours.
-* **❌ Bad Production Deployment (Big-Bang Kubernetes Rolling Update):**
-  Triggering an immediate `kubectl set image deployment` replacing 100% of replicas. If an edge-case null-pointer exists in the new payment gateway SDK, 100% of incoming customer payments immediately fail with 500 errors. Rolling back requires pulling the old image, restarting 20 pods, and takes 8 minutes of downtime!
+* **❌ Bad Production Deployment (Unmonitored Rollout or `Recreate` Cutover):**
+  Deploying a risky payment change straight across the fleet—especially with `Recreate` (which terminates all old pods before starting new ones) or an unmonitored default `RollingUpdate` (which incrementally swaps pods without automated canary metrics or feature-flag killswitches). If an edge-case bug hits the payment gateway SDK, customer payments fail across newly rolled pods until an image rollback finishes.
 * **✅ Senior Production Configuration (Canary Routing with Feature Gates):**
   ```yaml
   # istio-canary-virtualservice.yaml - 95% to Stable (v1), 5% to Canary (v2)
@@ -908,7 +917,8 @@ In Indian product companies and GCCs, technical round interviewers frequently as
       if (order == null) return NotFound();
       if (order.CustomerId != currentUserId && !User.IsInRole("Admin"))
       {
-          return Forbid(); // Return 403 Forbidden
+          // Return 404 NotFound() on resource-by-ID lookups to prevent ID enumeration (reserve 403 Forbid() for role/action denials where existence isn't a secret)
+          return NotFound();
       }
 
       return Ok(order);
@@ -923,7 +933,7 @@ In Indian product companies and GCCs, technical round interviewers frequently as
   await _httpClient.PostAsJsonAsync("/notify", order);
   ```
 * **✅ Senior Review Fix:**
-  > *"Avoid string interpolation in logging because it compiles to static strings and destroys structured indexing in Elasticsearch/Datadog; use parameterized message templates. Also, ensure `CancellationToken` is passed to the HTTP invocation so resources are freed immediately if the client disconnects."*
+  > *"Avoid string interpolation in logging because it evaluates at runtime to a plain formatted string with no structured properties—destroying structured indexing in Elasticsearch/Datadog and allocating even when the log level is disabled; use parameterized message templates instead. Also, ensure `CancellationToken` is passed to the HTTP invocation so resources are freed immediately if the client disconnects."*
   ```csharp
   _logger.LogInformation("Processing order {OrderId} for amount {OrderTotal}", order.Id, order.Total);
   await _httpClient.PostAsJsonAsync("/notify", order, cancellationToken);

@@ -13,12 +13,12 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 ## 1. .NET / C#
 | TERM | Meaning | Say it |
 |---|---|---|
-| **Transient** | new instance every request | "Validators are Transient—stateless and cheap." |
-| **Scoped** | one instance per HTTP request | "DbContext is Scoped, one per request." |
+| **Transient** | new instance every time it's resolved | "Validators are Transient—a fresh instance per injection." |
+| **Scoped** | one instance per HTTP request / scope | "DbContext is Scoped, one per HTTP request." |
 | **Singleton** | one instance for the whole app | "The cache is a Singleton, shared everywhere." |
 | **Captive dependency** | long-lived service traps a short-lived one | "A Singleton holding a Scoped DbContext is a captive dependency." |
 | **IoC container** | creates & injects dependencies | "The IoC container resolves constructor dependencies." |
-| **Expression tree** | query stored as data, turned into SQL | "IQueryable keeps the query as an expression tree." |
+| **Expression tree** | query stored as data, turned into SQL | "IQueryable keeps an expression tree, so EF runs WHERE in SQL." |
 | **Deferred execution** | runs only when enumerated | "Deferred execution means five Wheres still make one query." |
 | **Materialize** | run & load the rows | "I materialize with ToListAsync at the end." |
 | **Server-side evaluation** | filtering in the database | "IQueryable gives server-side evaluation." |
@@ -27,9 +27,9 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **Boxing** | value type wrapped in a heap object | "Generics avoid boxing in hot loops." |
 | **Value / reference type** | copied value vs shared reference | "A struct is a value type; a class is a reference type." |
 | **Value equality** | equal when contents match | "Records give value equality for free." |
-| **Dynamic dispatch / vtable** | CLR picks the override at runtime | "Overriding uses vtable dispatch at runtime." |
+| **Dynamic dispatch / vtable** | CLR picks the override at runtime | "Overriding uses vtable dispatch so the child method runs." |
 | **Compile-time constant / IL inlining** | value baked into callers | "const is inlined into callers' IL—changes need a rebuild." |
-| **Delegate** | type-safe function pointer | "A delegate lets me pass behavior as a value." |
+| **Delegate** | type-safe function pointer | "A delegate lets me pass a method as a parameter." |
 | **Closure** | lambda capturing an outer variable | "A closure allocates a hidden class for the captured variable." |
 | **Deterministic cleanup** | you control when resources release | "IDisposable gives deterministic cleanup." |
 | **Unmanaged resources** | OS handles the GC can't free | "Sockets and file handles are unmanaged resources." |
@@ -43,15 +43,15 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **Claims** | key-value facts about the user | "The JWT carries role and tenant claims." |
 | **ClockSkew** | token-expiry grace period | "I set ClockSkew to zero for exact expiry." |
 | **CORS / preflight** | browser's cross-origin check | "The browser sends a preflight OPTIONS first." |
-| **Eager loading / N+1** | fetch up front vs one query per child | "Include avoids the N+1 problem." |
+| **Eager loading / N+1** | fetch up front vs one extra query per parent | "Include avoids the N+1 query problem." |
 | **Change tracking** | EF watching entities for edits | "AsNoTracking disables change tracking for reads." |
 | **Optimistic concurrency** | detect conflict via a version column | "I use optimistic concurrency with a rowversion." |
-| **Generational hypothesis** | most objects die young | "The GC is built on the generational hypothesis." |
-| **IAsyncStateMachine** | compiler-generated async state tracker | "The compiler turns async into an IAsyncStateMachine." |
-| **IOCP (I/O Completion Ports)** | OS notification for finished I/O | "IOCP notifies the runtime when data arrives." |
+| **Generational hypothesis** | most objects die young | "Because most objects die young, Gen 0 collects fast." |
+| **IAsyncStateMachine** | interface for compiler's async state struct | "The compiler lowers async methods to an IAsyncStateMachine." |
+| **IOCP / epoll** | OS kernel completion/readiness queue for I/O | "IOCP on Windows (epoll on Linux) notifies when I/O finishes." |
 | **ValueTask** | struct avoiding Task allocation on cache hit | "ValueTask avoids heap allocation on synchronous completion." |
 | **ThreadPool starvation** | all workers blocked, requests queue | "Sync-over-async causes ThreadPool starvation under load." |
-| **RequestDelegate** | Func<HttpContext, Task> in the pipeline | "Each middleware is a RequestDelegate." |
+| **RequestDelegate** | Func<HttpContext, Task> in the pipeline | "Middleware wraps a RequestDelegate to run before and after." |
 | **IHttpClientFactory** | pooled handlers avoiding socket exhaustion | "IHttpClientFactory pools HttpMessageHandlers." |
 | **Socket exhaustion** | ports stuck in TIME_WAIT | "Creating HttpClient per request causes socket exhaustion." |
 | **ProblemDetails (RFC 7807)** | standard error response format | "ProblemDetails gives clients a machine-readable error." |
@@ -62,10 +62,10 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 ## 2. SQL Server
 | TERM | Meaning | Say it |
 |---|---|---|
-| **Clustered index** | the table's physical row order | "The clustered index is the table itself, sorted." |
-| **Non-clustered index** | separate structure pointing to rows | "It's like the index at the back of a book." |
+| **Clustered index** | B-tree whose leaf level is the table data | "The clustered index stores the table rows sorted by key." |
+| **Non-clustered index** | separate B-tree pointing to table rows | "It's like the index at the back of a book." |
 | **Covering index** | index holds every column needed | "A covering index removes the key lookup." |
-| **Key lookup** | extra hop from index back to table | "The key lookup was the bottleneck." |
+| **Key lookup** | extra hop from index to clustered table | "The key lookup was the bottleneck." |
 | **Index seek / scan** | jump to the row vs read everything | "We want a seek, not a scan." |
 | **B-tree** | the balanced tree indexes use | "Indexes are B-trees." |
 | **Execution plan** | the optimizer's chosen steps | "I read the execution plan for the costly operator." |
@@ -78,12 +78,12 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **Deadlock** | two transactions each waiting on the other | "SQL Server detects it and kills one." |
 | **Isolation level** | how much transactions see of each other | "Read Committed is the default isolation level." |
 | **ACID** | atomicity, consistency, isolation, durability | "ACID makes the transfer safe." |
-| **Write-ahead log** | changes logged before commit | "Durability comes from the write-ahead log." |
-| **Lock escalation** | many row locks become a table lock | "Big deletes trigger lock escalation." |
+| **Write-ahead log** | log written to disk before data pages/commit | "Durability comes from the write-ahead log." |
+| **Lock escalation** | ~5,000 row/page locks become a table lock | "Big deletes trigger lock escalation." |
 | **RBAR** | row by agonizing row | "Scalar UDFs run RBAR—slow." |
-| **TempDB spill** | sort overflow to disk | "The sort spilled to TempDB." |
-| **Page extent deallocation** | TRUNCATE's fast bulk removal | "TRUNCATE deallocates pages, not rows." |
-| **Minimal logging** | only page pointers logged, not row data | "TRUNCATE uses minimal logging." |
+| **TempDB spill** | sort or hash overflow to disk | "The sort spilled to TempDB." |
+| **Page extent deallocation** | TRUNCATE's fast bulk extent release | "TRUNCATE deallocates extents, not rows." |
+| **Allocation-only logging** | TRUNCATE logs extent deallocations, not rows | "TRUNCATE logs deallocations, not individual rows." |
 | **Identity seed reset** | TRUNCATE resets the counter | "TRUNCATE resets the identity seed." |
 | **Set operator** | UNION / INTERSECT / EXCEPT | "UNION ALL is the fastest set operator." |
 | **Inline Table-Valued Function (iTVF)** | set-based UDF the optimizer inlines | "An iTVF is inlined into the outer query." |
@@ -93,7 +93,7 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 |---|---|---|
 | **Signal** | reactive value that notifies readers | "I hold state in a signal." |
 | **Computed** | derived signal that caches its result | "Total is a computed signal." |
-| **OnPush** | check only when inputs change | "OnPush skips unnecessary change detection." |
+| **OnPush** | check on input change, event, async pipe, or signal | "OnPush skips unnecessary tree checks." |
 | **Change detection** | Angular checking what to re-render | "Zone.js triggers change detection." |
 | **runOutsideAngular** | run without triggering checks | "I run mousemove outside Angular for 60fps." |
 | **switchMap** | cancel old, keep latest | "switchMap cancels stale searches." |
@@ -117,7 +117,7 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **Saga** | cross-service transaction as local steps + undo | "I coordinate the order with a saga." |
 | **Compensating transaction** | action that undoes a committed step | "Refund compensates the charge." |
 | **Orchestration / choreography** | central coordinator vs event-reacting services | "Orchestration uses a state machine." |
-| **Eventual consistency** | consistent once the saga finishes | "The system reaches eventual consistency." |
+| **Eventual consistency** | replicas/services converge over time | "Async events give eventual consistency." |
 | **Transactional outbox** | save event in the same DB commit | "The outbox stops us losing events." |
 | **Idempotent** | safe to process twice | "Consumers must be idempotent for retries." |
 | **Circuit breaker** | stop calling a failing service | "The breaker trips after repeated failures." |
@@ -137,14 +137,14 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **Race condition** | outcome depends on thread timing | "Two threads incrementing cause a race condition." |
 | **Deadlock** | threads each waiting on the other's lock | "Lock ordering prevents deadlock." |
 | **Lock / Monitor** | only one thread in a section | "lock uses Monitor under the hood." |
-| **SemaphoreSlim** | a lock that works with async | "I use SemaphoreSlim for async locking." |
+| **SemaphoreSlim** | async-capable counting semaphore (WaitAsync) | "I use SemaphoreSlim(1, 1) for async locking." |
 | **Interlocked** | atomic CPU-level operation | "Interlocked.Increment is atomic." |
 | **Thread-safe** | safe from many threads | "Immutable objects are thread-safe." |
 | **Optimistic concurrency** | check a version at write time | "rowversion enables optimistic concurrency." |
 | **Pessimistic locking** | lock the row up front | "UPDLOCK takes a pessimistic lock." |
-| **Fencing token** | number that rejects stale lock holders | "A fencing token stops a paused node writing." |
+| **Fencing token** | monotonic counter rejecting stale lock writes | "A fencing token stops a paused node from overwriting newer data." |
 | **ConcurrentDictionary** | thread-safe dictionary using fine-grained locks | "ConcurrentDictionary uses striped locks." |
-| **Volatile** | prevents CPU/compiler reordering | "volatile ensures read/write visibility." |
+| **Volatile** | acquire/release fence preventing register caching | "volatile ensures visibility across threads (not atomic ++)." |
 | **SpinLock** | busy-wait lock for ultra-short critical sections | "SpinLock avoids context-switch overhead." |
 
 ## 6. Security
@@ -157,11 +157,25 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | **XSS / CSRF** | injected script / forged browser request | "Encoding stops XSS; SameSite mitigates CSRF." |
 | **DTO** | shaped input/output object | "I bind to a DTO, not the entity." |
 | **Tenant isolation** | each customer sees only their data | "Global query filters enforce tenant isolation." |
-| **Non-repudiation** | sender can't deny signing (RS256 only) | "RS256 provides non-repudiation." |
+| **Non-repudiation** | asymmetric origin proof (RS256/ES256, not HS256) | "Asymmetric keys (RS256/ES256) prevent shared-secret forgery." |
 | **PKCE** | proof key that stops code interception | "SPAs use PKCE to protect the auth code." |
 | **OWASP Top 10** | industry-standard vulnerability list | "I design against the OWASP Top 10." |
 | **Rate limiting** | throttling requests per client | "Rate limiting prevents abuse and DoS." |
 | **HTTPS / TLS** | encrypted transport | "TLS encrypts data in transit." |
+
+---
+
+## 6B. "Don't Confuse These Two" + Pronunciation Cues (Non-Native Speaker Fast Recall)
+
+| Confusable Pair / Word | Say / Anchor It Like This |
+| :--- | :--- |
+| **PAGELATCH** vs **PAGE`IO`LATCH** | **IO** = Disk **I/O** (fetching 8 KB page from disk to RAM). No `IO` = page is **already in RAM** (TempDB bitmap contention). |
+| **Read Committed** vs **RCSI** vs **SNAPSHOT** | Default = readers wait on locks; **RCSI** = per-statement photo in `tempdb` (no blocking, no Error 3960); **SNAPSHOT** = per-transaction photo (Error 3960 on write conflict). |
+| **Outbox** vs **Inbox** | **Out**box = **Out**going events saved at the **sender** (fixes dual-write); **In**box = **In**coming deduplication at the **receiver** (fixes duplicates). |
+| **Orchestration** vs **Choreography** | **O**rchestration = **O**ne central conductor; **Ch**oreography = **Ch**ain of independent event listeners. |
+| **HTTP 401** vs **HTTP 403** | **401** ("Unauthorized") actually means **Unauthenticated** (who are you?); **403** = **Unauthorized** (no permission). |
+| **Liveness** vs **Readiness** probe | **Liveness** fails → **RESTART container**; **Readiness** fails → **PAUSE traffic** (keep container alive). |
+| **Pronunciation cues** | **PKCE** = *"pixie"* · **Idempotent** = *"eye-dem-po-tent"* · **SARGable** = *"sarg-able"* · **CSRF** = *"C-surf"* · **JWKS** = *"J-W-K-S"* |
 
 ---
 
@@ -331,16 +345,16 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | Identify what is preventing transaction log (LDF) truncation | Log reuse wait, Virtual Log File (VLF), Active transaction blocker |
 | Choose between a CTE, Temp Table, and Table Variable | Temporary table, Table variable, CTE |
 | The Query Optimizer calculate the estimated cost of an executi... | Cost-based optimizer, Unitless cost metric, CPU versus I/O weighting |
-| Standalone Components & Directives | (core terms pending) |
-| Built-in Control Flow (@if, @for, @switch) | (core terms pending) |
-| Deferrable Views (@defer) | (core terms pending) |
-| Functional Dependency Injection via inject() | (core terms pending) |
-| Angular Signals & The Reactive Trio | (core terms pending) |
-| RxJS Flattening Operators | (core terms pending) |
-| Memory Leak Prevention & Teardown Mechanics | (core terms pending) |
-| Change Detection Optimization (OnPush) | (core terms pending) |
-| Functional Interceptors & Route Guards | (core terms pending) |
-| Modern State Management with SignalStore | (core terms pending) |
+| Standalone Components & Directives | Standalone component, imports array, Tree-shaking |
+| Built-in Control Flow (@if, @for, @switch) | @for block, track expression, @empty block |
+| Deferrable Views (@defer) | @defer, on viewport, @placeholder |
+| Functional Dependency Injection via inject() | inject(), Injection context, Type inference |
+| Angular Signals & The Reactive Trio | signal(), computed(), effect() |
+| RxJS Flattening Operators | switchMap, exhaustMap, concatMap |
+| Memory Leak Prevention & Teardown Mechanics | takeUntilDestroyed(), DestroyRef, toSignal() |
+| Change Detection Optimization (OnPush) | OnPush strategy, Reference equality, markForCheck() |
+| Functional Interceptors & Route Guards | HttpInterceptorFn, CanActivateFn, UrlTree |
+| Modern State Management with SignalStore | signalStore(), withState(), withComputed() |
 | Angular component lifecycle hooks and what is their execution ... | ngOnInit, ngOnChanges, ngOnDestroy |
 | Angular Signals and RxJS Observables | Signal, Observable, toSignal() |
 | Pass data between parent and child components using modern pri... | input(), output(), model() |
@@ -357,7 +371,7 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | The exact difference between signal, computed, and effect | signal(), computed(), effect() |
 | Mutating a Signal array directly with push an anti-pattern | Object.is, update(), Immutable update |
 | What causes ExpressionChangedAfterItHasBeenCheckedError and ho... | Unidirectional data flow, Verification pass, ngAfterViewInit |
-| ViewChild static true and static false | static, static, viewChild() |
+| ViewChild static true and static false | static flag, viewChild(), Change detection timing |
 | How do forkJoin, combineLatest, and withLatestFrom differ | forkJoin, combineLatest, withLatestFrom |
 | Subject, BehaviorSubject, and ReplaySubject | Subject, BehaviorSubject, ReplaySubject |
 | Share state between unrelated components using modern Angular | Injectable service, asReadonly(), computed() |
@@ -422,13 +436,13 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | Implement silent JWT token refresh and atomic route guarding i... | HttpInterceptorFn, Silent refresh, Concurrency lock |
 | Design an enterprise state management architecture using NgRx ... | signalStore(), withState(), withComputed() |
 | Build a real-time polling dashboard widget with clean teardown... | timer(), switchMap, takeUntilDestroyed() |
-| Angular Architectural Evolution (v14 to v18+) | (core terms pending) |
-| Angular Signals & Zoneless Change Detection | (core terms pending) |
-| RxJS Concurrency & Flattening Strategies | (core terms pending) |
-| Memory Leak Prevention & Teardown Architecture | (core terms pending) |
-| Change Detection Optimization: OnPush & NgZone Escaping | (core terms pending) |
-| Functional Interceptors & Modern Route Guards | (core terms pending) |
-| Enterprise State Management with NgRx SignalStore | (core terms pending) |
+| Angular Architectural Evolution (v14 to v18+) | Standalone component, Built-in control flow, inject() |
+| Angular Signals & Zoneless Change Detection | signal(), computed(), Zoneless scheduling |
+| RxJS Concurrency & Flattening Strategies | switchMap, mergeMap, exhaustMap |
+| Memory Leak Prevention & Teardown Architecture | takeUntilDestroyed(), DestroyRef, Detached DOM tree |
+| Change Detection Optimization: OnPush & NgZone Escaping | OnPush strategy, NgZone.runOutsideAngular(), Immutability |
+| Functional Interceptors & Modern Route Guards | HttpInterceptorFn, CanActivateFn, UrlTree |
+| Enterprise State Management with NgRx SignalStore | signalStore(), withState(), withMethods() |
 | The exact difference between signal, computed, and effect | Signal, Computed, Effect |
 | Mutating a Signal array directly with push an anti-pattern | Object.is, Immutable update, Update method |
 | The purpose of untracked inside an effect or computed signal | untracked, Reactive context, Circular dependency |
@@ -436,7 +450,7 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | How do forkJoin and combineLatest differ in execution and emis... | forkJoin, combineLatest, Stream completion |
 | BehaviorSubject and ReplaySubject(1) | BehaviorSubject, ReplaySubject, Seed value |
 | What causes ExpressionChangedAfterItHasBeenCheckedError and ho... | ExpressionChangedAfterItHasBeenCheckedError, Verification digest, Unidirectional data flow |
-| ViewChild static true and static false | static, static, Conditional DOM |
+| ViewChild static true and static false | static flag, Conditional DOM, viewChild() |
 | The modern @for block outperform *ngFor with trackBy | @for block, track expression, @empty block |
 | Implement global error handling in Angular | ErrorHandler, handleError method, Logging service |
 | The difference between Renderer2 and direct ElementRef.nativeE... | Renderer2, Server-side rendering (SSR), DOM abstraction layer |
@@ -453,7 +467,7 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | ShareReplay(1) dangerous without refCount true | shareReplay(1), refCount, Subscription retention |
 | Handle Route Resolvers in modern Angular | ResolveFn, Route transition delay, Skeleton screen |
 | The purpose of NgOptimizedImage (ngSrc) and what optimizations... | NgOptimizedImage, Cumulative Layout Shift (CLS), priority attribute |
-| How do Angular Signals handle circular dependency loops | Circular dependency, Directed Acyclic Graph (DAG), NG0600 error |
+| How do Angular Signals handle circular dependency loops | Circular dependency, Directed Acyclic Graph (DAG), Cycle detection error |
 | How do switchMap, mergeMap, concatMap, and exhaustMap differ i... | switchMap, mergeMap, concatMap |
 | A microservices architecture, and how does it differ from a mo... | Monolith, Microservices, Bounded context |
 | Why must each microservice have its own private database | Database-per-service, Schema evolution, Polyglot persistence |
@@ -478,9 +492,9 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | Implement resilience pipelines with Polly v8 circuit breakers ... | Polly resilience pipeline, Exponential backoff with jitter, Circuit breaker |
 | Architect CQRS and MediatR pipeline behaviors in .NET to segre... | CQRS, MediatR pipeline behavior, FluentValidation |
 | Implement end-to-end distributed tracing across microservices ... | OpenTelemetry, W3C Trace Context, Span |
-| Complete Production Checkout Saga Orchestrator (C#) | (core terms pending) |
-| Complete Polly v8 Enterprise Resilience Pipeline Builder (C#) | (core terms pending) |
-| Production Redis Lua Script for Atomic Inventory Reservation | (core terms pending) |
+| Complete Production Checkout Saga Orchestrator (C#) | Saga orchestrator, Durable state table, Compensating transaction |
+| Complete Polly v8 Enterprise Resilience Pipeline Builder (C#) | ResiliencePipeline, Exponential backoff with jitter, Circuit breaker |
+| Production Redis Lua Script for Atomic Inventory Reservation | Atomic Lua script, Sharded stock key, Idempotency key |
 | Design distributed data persistence and solve the database-per... | Database-per-service, Bounded context, Eventual consistency |
 | Prevent data loss from the dual-write problem using the Transa... | Transactional outbox, Dual-write problem, Change Data Capture |
 | Design an idempotent consumer to guarantee deduplication in ev... | Idempotent consumer, Inbox pattern, At-least-once delivery |
@@ -537,14 +551,14 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | Distributed Lock Solution 1: Azure Blob Lease | Azure Blob Lease, HTTP 409 Conflict, Leader election |
 | Distributed Lock Solution 2: Redis Redlock Algorithm | Redlock, Quorum, Drift time |
 | SQL Server Application Locks (`sp_getapplock`) | sp_getapplock, Transaction-scoped lock, Lock owner |
-| 🎯 Simple Use Cases & "When to Use What" Decision Guide: Distri... | (core terms pending) |
+| When to Use Distributed Locks vs Optimistic Concurrency | Distributed lock, Optimistic concurrency, Fencing token |
 | Bug 1: Out-of-Order Message Processing | Message reordering, Service Bus Sessions, State machine validation |
 | Bug 2: At-Least-Once Delivery & Duplicate Message Processing | At-least-once delivery, Idempotent consumer, Deduplication table |
 | Bug 3: The Dual-Write Problem (DB Update vs Broker Publish) | Dual-write problem, Transactional outbox, Outbox publisher |
 | Bug 4: Poison Messages & Cascading Consumer Crashes | Poison message, Dead-letter queue (DLQ), Exponential backoff |
-| 🎯 Simple Use Cases & "When to Use What" Decision Guide: Messag... | (core terms pending) |
+| When to Use Message Sessions, Outbox, Inbox & DLQ | Service Bus Sessions, Transactional outbox, Dead-letter queue (DLQ) |
 | HTTP 429: RequestRateTooLarge (RU Saturation) | Request Units (RUs), Partition key hot spotting, Retry-After header |
-| Optimistic Concurrency Control (OCC) with ETags | Optimistic Concurrency Control (OCC), ETag, AccessCondition |
+| Optimistic Concurrency Control (OCC) with ETags | Optimistic Concurrency Control (OCC), ETag, IfMatchEtag |
 | Memory Spikes & LOH Fragmentation on Large Uploads | Large Object Heap (LOH), LOH fragmentation, ArrayPool<T> |
 | Orphaned Blobs on Failed Operations | Orphaned blob, Staging prefix, Blob Lifecycle Management |
 | Fixing Cyclic Deadlocks with `UPDLOCK, ROWLOCK` | Cyclic deadlock, UPDLOCK, ROWLOCK |
@@ -616,13 +630,13 @@ interview sentence using the term. Say the term OUT LOUD inside the sentence.
 | Walk me through an enterprise CI/CD Pipeline for .NET APIs usi... | CI/CD pipeline, SonarQube quality gate, Deployment stages |
 | Core Kubernetes fundamentals for .NET developers: Pods vs Depl... | Pod, Kubernetes Deployment, Ingress controller |
 | OAuth2 vs. OpenID Connect (OIDC) vs. JWT | OpenID Connect, OAuth2, JSON Web Token |
-| The ASP.NET Core Authentication Pipeline Sequence | (core terms pending) |
-| Symmetric (HS256) vs. Asymmetric (RS256) Signing | (core terms pending) |
-| Stateless JWT Revocation (Handling Instant Logout & Banned Users) | (core terms pending) |
+| The ASP.NET Core Authentication Pipeline Sequence | UseAuthentication, UseAuthorization, ClaimsPrincipal |
+| Symmetric (HS256) vs. Asymmetric (RS256) Signing | HS256 shared secret, RS256 public/private key, JWKS endpoint |
+| Stateless JWT Revocation (Handling Instant Logout & Banned Users) | jti denylist, Refresh token rotation, revoked_before timestamp |
 | Proof Key for Code Exchange (PKCE) for Single Page Application... | PKCE, Public client, Code verifier |
 | Web Vulnerability Defenses: CORS, SQL Injection (SQLi) & XSS | Cross-Origin Resource Sharing, SQL injection, Cross-Site Scripting |
 | Integration Testing with `WebApplicationFactory<Program>` & Te... | WebApplicationFactory, Testcontainers, Dialect fidelity |
-| Eliminating Test Flakiness & Concurrency Bugs in xUnit | (core terms pending) |
+| Eliminating Test Flakiness & Concurrency Bugs in xUnit | Respawn FK-ordered DELETE, xUnit [Collection], Isolated test fixture |
 | Production Multi-Stage Dockerfile for .NET Core API | Multi-stage build, Docker layer caching, Non-root execution |
 | Kubernetes Health Probes: Liveness vs. Readiness | Liveness probe, Readiness probe, Cascading restart storm |
 | CI/CD Deployment Strategies: Blue-Green, Canary & Feature Toggles | Blue-green deployment, Canary release, Feature flags |

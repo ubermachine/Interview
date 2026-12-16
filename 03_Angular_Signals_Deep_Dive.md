@@ -90,14 +90,14 @@
 *Commonly asked at: TCS, Infosys, Cognizant, Accenture*
 
 **⚡ One-line answer**
-**Lifecycle hooks** means the deterministic sequence of methods Angular executes from constructor initialization down to final DOM destruction.
+**Lifecycle hooks** are the deterministic sequence of methods Angular executes from constructor initialization down to final DOM destruction.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular manages components through a strict deterministic state sequence: **ngOnChanges** checks property bindings when parent inputs mutate, followed by **ngOnInit** which executes once to run initial business logic. Content projection hooks resolve before view hooks verify the DOM tree. Finally, **ngOnDestroy** frees active subscriptions before element removal. The framework strictly enforces **unidirectional data flow**—preventing property changes during render passes. In my project, moving REST calls to **ngOnInit** prevented blank screen initialization failures.
+Angular manages components through a strict sequence: **ngOnChanges** fires whenever bound input references are reassigned, followed by **ngOnInit** once after initial bindings are ready. Content projection hooks resolve before view hooks verify the component DOM. Finally, **ngOnDestroy** frees active subscriptions before element removal, while **unidirectional data flow** prevents child views from mutating parent bindings mid-render. Moving startup API calls into **ngOnInit** avoided blank-screen initialization bugs.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **ngOnInit** — executes once after initial inputs are verified
-- ⭐ **ngOnChanges** — fires whenever input property references mutate
+- ⭐ **ngOnInit** — executes once after initial input bindings are resolved
+- ⭐ **ngOnChanges** — fires whenever bound input references change (not in-place mutations)
 - ⭐ **ngOnDestroy** — cleans active subscriptions before DOM removal
 - **ngAfterViewInit** — fires when component template DOM renders
 - **Unidirectional data flow** — prevents binding mutations during render passes
@@ -125,7 +125,7 @@ ngOnInit(): void {
 **📊 Quick comparison**
 | Hook | Trigger Timing | Primary Responsibility |
 | :--- | :--- | :--- |
-| `ngOnChanges` | Input reference changes | Validates bound data |
+| `ngOnChanges` | Input reference reassignment | Reacts to changed inputs |
 | `ngOnInit` | After first changes | Dispatches HTTP requests |
 | `ngAfterViewInit` | Template views rendered | Initializes DOM widgets |
 | `ngOnDestroy` | Before DOM removal | Cleans active subscriptions |
@@ -285,15 +285,15 @@ ApplicationRef runs tick() with checkAndUpdate(), then runs checkNoChangesNode()
 *Commonly asked at: Accenture, TCS, Cognizant, Capgemini*
 
 **⚡ One-line answer**
-**Signal reactive trio** means signal stores state, computed derives memoized values, and effect executes microtask side effects.
+**Signal reactive trio** describes how `signal()` stores state, `computed()` derives memoized values, and `effect()` runs scheduled side effects.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular Signals form a reactive dependency graph linking producers to consumers. The **signal()** primitive acts as a writable producer holding state updated via set() or update(). The **computed()** primitive defines a lazily evaluated memoized derivation that recomputes only when read and upstream dependencies changed. The **effect()** primitive registers an asynchronous consumer executing side effects on microtasks. Mutating state inside effects is discouraged to prevent infinite cycles. In my project, computed signals replaced twenty manual subscription calculations.
+Angular Signals form a reactive dependency graph linking producers to consumers. The **signal()** primitive holds writable state updated via `set()` or `update()`. The **computed()** primitive defines a lazily evaluated memoized derivation that recalculates only when read and upstream dependencies have changed. The **effect()** primitive runs side effects like logging or DOM sync, scheduled by Angular's **EffectScheduler** during change detection (`ApplicationRef.tick()`) rather than directly on `queueMicrotask()`. Avoid writing to signals inside effects to prevent loops.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **signal()** — writable producer node holding reactive state
 - ⭐ **computed()** — lazily evaluated memoized derived signal calculation
-- ⭐ **effect()** — microtask scheduled consumer executing side effects
+- ⭐ **effect()** — `EffectScheduler`-managed consumer running side effects during change detection
 - **Push-pull graph** — dirty flag propagation and lazy pulling
 - **Reactive context** — execution frame tracking accessed signal producers
 
@@ -313,14 +313,14 @@ readonly total = computed(() => this.price() * this.qty());
 
 **⚠️ Likely follow-up**
 *Question:* Can a computed signal produce side effects like HTTP calls?
-*Answer:* No. Computed expressions must remain pure read-only functions with zero side effects; mutating state inside them triggers runtime errors.
+*Answer:* No. Computed expressions must remain pure read-only functions; writing to another signal inside `computed()` throws `NG0600` (and mutating plain JS variables violates purity).
 
 **📊 Quick comparison**
 | Primitive | Node Role | Evaluation | Primary Purpose |
 | :--- | :--- | :--- | :--- |
 | `signal()` | Producer | Immediate | Holds state |
 | `computed()` | Producer & Consumer | Lazy on read | Derived values |
-| `effect()` | Consumer | Microtask queue | Side effects |
+| `effect()` | Consumer | During change detection (`EffectScheduler`) | Side effects |
 
 **🔬 Under the hood (optional)**
 When a producer updates, it pushes dirty flags down the DAG. Dependent computed nodes recompute their value only when consumers pull them.
@@ -334,7 +334,7 @@ When a producer updates, it pushes dirty flags down the DAG. Dependent computed 
 **Signal immutability** means signals evaluate Object.is equality, so in-place array mutation fails to notify dependent consumers.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular Signals determine state changes using **Object.is**—an equality algorithm comparing previous and new values by reference. Calling array.push() mutates array elements in place without altering the underlying memory pointer. Because references match, the signal considers the value unchanged and cancels consumer notifications. Instead, developers must execute an **immutable update**—returning a brand-new array reference through the **update()** method using spread operators. In my project, enforcing immutable signal updates fixed missing shopping cart item re-renders.
+Angular Signals check for changes using **Object.is**—comparing previous and new values by reference when `.set()` or `.update()` is called. Calling `this.items().push(newItem)` mutates the array in place without even calling `.set()`, and even if you return that same mutated array from `.update(arr => { arr.push(x); return arr; })`, `Object.is` sees the same pointer and skips consumer notifications. Always return a new reference via spread operators (`[...list, newItem]`).
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Object.is** — equality algorithm evaluating whether signal values changed
@@ -422,7 +422,7 @@ untracked temporarily sets the current consumer context to null, reads the produ
 *Commonly asked at: Capgemini, Infosys, Deloitte, TCS*
 
 **⚡ One-line answer**
-**Signal inputs** means functional primitives like input, input.required, and model providing type-safe reactive component communication.
+**Signal inputs** are functional primitives like `input()`, `input.required()`, and `model()` providing type-safe reactive component communication.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Modern Angular replaces traditional input decorators with functional signal primitives. The **input()** function creates a read-only signal property holding parent-provided data, and **input.required()** enforces mandatory inputs at compile time to catch missing properties. For two-way data synchronization, **model()** creates a bidirectional writable signal that emits change events back to parent components automatically. In my project, converting component interfaces to **input()** and **model()** eliminated thirty manual ngOnChanges validation checks and simplified test suites.
@@ -459,7 +459,7 @@ readonly value = model(0);
 | `model()` | Bidirectional sync | Yes (`.set`, `.update`) |
 
 **🔬 Under the hood (optional)**
-The compiler transforms model() into an InputSignal paired with an implicit output emitter named with the 'Change' suffix.
+The compiler emits input and two-way output metadata in `ɵcmp` and `model()` returns a writable `ModelSignal` paired with an implicit `Change` output.
 
 ---
 
@@ -555,7 +555,7 @@ readonly user = toSignal(this.userService.user$);
 | `toObservable()` | Signal | Observable stream | Unsubscribe or takeUntil |
 
 **🔬 Under the hood (optional)**
-toSignal subscribes immediately using an internal effect consumer, updating an internal writable signal and unsubscribing via DestroyRef.
+toSignal subscribes synchronously via `source.subscribe(...)`, updates an internal writable signal, and unsubscribes on `DestroyRef.onDestroy` (whereas `toObservable` uses an internal `effect`).
 
 ---
 
@@ -566,7 +566,7 @@ toSignal subscribes immediately using an internal effect consumer, updating an i
 **forkJoin** means waiting for all streams to complete, unlike combineLatest and withLatestFrom which emit on updates.
 
 **🗣️ Spoken answer (30–45 seconds)**
-These combination operators handle multiple streams under different trigger policies. The **forkJoin** operator waits for all source streams to complete before emitting their final values as a dictionary, acting like Promise.all. The **combineLatest** operator emits an array of values whenever any source updates, provided every stream has emitted once. The **withLatestFrom** operator samples secondary streams only when its primary trigger emits. In my project, forkJoin parallelized independent user profile, settings, and permissions API requests on startup.
+These combination operators handle multiple streams under different trigger policies. The **forkJoin** operator waits for all source streams to complete before emitting their final values as an array (or dictionary object), acting like `Promise.all`. The **combineLatest** operator emits combined values whenever any source updates, provided every stream has emitted at least once. The **withLatestFrom** operator samples secondary streams only when its primary trigger emits. On dashboard startup, `forkJoin` loaded independent profile and settings calls in parallel.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **forkJoin** — waits for all source streams to complete
@@ -604,7 +604,7 @@ forkJoin({
 | `withLatestFrom` | Master stream emits | No |
 
 **🔬 Under the hood (optional)**
-forkJoin maintains an internal buffer tracking the latest item of each stream, emitting the combined dictionary upon the final completion.
+forkJoin maintains an internal buffer tracking the latest item of each stream, emitting the combined array or dictionary upon final completion.
 
 ---
 
@@ -616,7 +616,7 @@ forkJoin maintains an internal buffer tracking the latest item of each stream, e
 *Commonly asked at: TCS, Capgemini, Infosys, Wipro*
 
 **⚡ One-line answer**
-**Modern communication primitives** means functional signals like input, output, and model replace legacy decorators with reactive type safety.
+**Modern communication primitives** are functional signals like `input()`, `output()`, and `model()` that replace legacy decorators with reactive type safety.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Legacy Angular relied on decorators requiring manual ngOnChanges lifecycle checks to handle input mutations. Modern Angular uses functional primitives: **input()** creates a read-only signal property that integrates directly into computed dependency graphs. Event outputs use **output()**—a lightweight native event dispatcher that eliminates EventEmitter class allocations. Two-way synchronization uses **model()**—a bidirectional writable signal replacing separate input and output pairs. In my project, migrating from legacy decorators to modern primitives reduced component boilerplate by twenty percent.
@@ -655,7 +655,7 @@ readonly results = computed(() => this.filterData(this.filter()));
 | **Type Safety** | Loose getter/setter | Strict Signal typing |
 
 **🔬 Under the hood (optional)**
-The compiler transforms input() declarations into ViewEngine instructions that link parent binding values directly to child reactive nodes.
+The Ivy compiler emits `InputFlags.SignalBased` metadata in `ɵcmp` so parent bindings wire directly into child reactive `InputSignalNode`s (ViewEngine was removed in Angular 13).
 
 ---
 
@@ -758,7 +758,7 @@ When an injected signal updates, Angular marks only the components whose templat
 *Commonly asked at: TCS, Cognizant, Deloitte, Wipro*
 
 **⚡ One-line answer**
-**Flattening operators** means operators transforming higher-order streams: switchMap cancels, mergeMap parallels, concatMap queues, and exhaustMap blocks.
+**Flattening operators** transform higher-order streams: `switchMap` cancels old calls, `mergeMap` runs in parallel, `concatMap` queues in order, and `exhaustMap` ignores new clicks while busy.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Handling a **higher-order stream** requires matching concurrency rules to business logic. The **switchMap** operator cancels pending in-flight requests when a new value arrives, making it ideal for search typeahead. The **mergeMap** operator runs inner streams concurrently in parallel, suitable for independent concurrent reads. The **concatMap** operator queues requests in strict sequential FIFO order, preserving transactional operations like database writes. Finally, exhaustMap ignores new triggers while active. In my project, switchMap eliminated search race conditions completely.
@@ -936,7 +936,7 @@ this.user = { ...this.user, name: 'Vikram' };
 
 **⚠️ Likely follow-up**
 *Question:* What triggers change detection in an OnPush component besides new input references?
-*Answer:* Local template DOM events, emitted signals read in the template, and manual calls to `markForCheck()` or `detectChanges()`.
+*Answer:* Local template or child DOM events, `async` pipe emissions, template-read Signals updating, and manual calls to `markForCheck()` or `detectChanges()`.
 
 **📊 Quick comparison**
 | Strategy | Checking Frequency | Dependency On Immutability |
@@ -945,7 +945,7 @@ this.user = { ...this.user, name: 'Vikram' };
 | **OnPush** | Inputs change, signals update, events | Mandatory (checks references) |
 
 **🔬 Under the hood (optional)**
-The runtime checks the component ViewFlags. If OnPush is set and no dirty flag is present, the entire component view traversal is skipped.
+In Angular v17+ local change detection, if `OnPush` is set and the component itself isn't dirty, Angular skips re-checking its own template—but still traverses into child views if `LViewFlags.HasChildViewsToRefresh` is set (e.g., from a Signal update in a child).
 
 ---
 
@@ -986,7 +986,7 @@ this.cdr.markForCheck();
 **📊 Quick comparison**
 | Method | Execution Timing | Tree Scope |
 | :--- | :--- | :--- |
-| `markForCheck()` | Next tick cycle | Ancestors to current |
+| `markForCheck()` | Next tick cycle (or notifies zoneless scheduler) | Current view and ancestors up to root |
 | `detectChanges()` | Immediate synchronous | Current view and children |
 | `detach()` | Permanent until reattach | Current view and children |
 | `reattach()` | Restores view | Current view and children |
@@ -1000,15 +1000,15 @@ markForCheck iterates up the parent view hierarchy setting `ViewFlags.Dirty`. Ap
 *Commonly asked at: Accenture, TCS, Cognizant, Wipro*
 
 **⚡ One-line answer**
-**Zoneless Angular** means scheduling microtask change detection via signals without Zone.js monkey-patching overhead.
+**Zoneless Angular** schedules frame-coalesced change detection via Signals and events without Zone.js monkey-patching overhead.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Modern Angular introduces a **zoneless architecture** configured using **provideExperimentalZonelessChangeDetection()**—eliminating Zone.js entirely. Instead of monkey-patching browser APIs, signals notify an internal **microtask scheduler** to batch DOM updates efficiently. In legacy Zone-based applications, developers used **NgZone.runOutsideAngular()**—a method running high-frequency listeners outside Zone.js to prevent repeated change sweeps. Zoneless eliminates this workaround by making reactivity fine-grained and explicit. In my project, switching to zoneless reduced bundle size by thirty kilobytes and improved runtime execution speed.
+Modern Angular introduces a **zoneless architecture** configured using **provideExperimentalZonelessChangeDetection()**—eliminating Zone.js entirely. Instead of monkey-patching browser APIs, Signals and template events notify Angular's **zoneless scheduler**, which batches dirty updates into a single tick via `requestAnimationFrame` raced with `setTimeout` (`scheduleCallbackWithRafRace`). In Zone-based apps, developers used **NgZone.runOutsideAngular()** to keep high-frequency listeners from triggering checks. Removing Zone.js trimmed ~35 KB from the bundle and gave cleaner stack traces.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **provideExperimentalZonelessChangeDetection()** — enables native zoneless change detection without Zone.js
 - ⭐ **NgZone.runOutsideAngular()** — executes code outside Angular zone to bypass checks
-- ⭐ **Microtask scheduler** — batches signal updates into single frame renders
+- ⭐ **Zoneless scheduler** — batches signal/event notifications via `rAF` raced with `setTimeout`
 - **Zone.js** — monkey-patches browser APIs to notify change detection
 - **Zoneless architecture** — eliminates Zone.js bundle and runtime performance overhead
 
@@ -1039,7 +1039,7 @@ this.ngZone.runOutsideAngular(() => {
 | **Debugging** | Deep patched stack traces | Clean native stack traces |
 
 **🔬 Under the hood (optional)**
-In zoneless mode, signal notifications push dirty states to an internal scheduler that coalesces updates into `queueMicrotask()`.
+In zoneless mode, `ChangeDetectionSchedulerImpl` coalesces multiple synchronous notifications using `scheduleCallbackWithRafRace` (racing `requestAnimationFrame` with `setTimeout`), rather than `queueMicrotask()`.
 
 ---
 
@@ -1054,7 +1054,7 @@ In zoneless mode, signal notifications push dirty states to an internal schedule
 **Built-in control flow** means compiler-native blocks like @if and @for outperform legacy structural directives without directive overhead.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Modern Angular replaces legacy structural directives with compiler-level control flow. The **@for block** compiles directly into native ɵɵrepeater instructions, bypassing directive class allocations. It enforces a mandatory **track expression**—a compile-time identifier preserving DOM element identity during array mutations to prevent element destruction. It also includes an integrated **@empty block**—a declarative fallback rendered when arrays are empty, eliminating companion *ngIf checks. In my project, converting complex table loops to @for sped up list rendering by forty percent.
+Modern Angular replaces legacy structural directives with compiler-level control flow. The **@for block** compiles directly into native template instructions, bypassing directive class allocations. It enforces a mandatory **track expression** so Angular reuses existing DOM elements instead of recreating them, and includes an **@empty block** fallback without needing a separate `@if`. Migrating large data tables to `@for` made list updates noticeably smoother.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **@for block** — compiler-native list rendering control flow block
@@ -1100,7 +1100,7 @@ The compiler transforms @if into ɵɵconditional branch jumps, and @for into ɵ�
 *Commonly asked at: Cognizant, Persistent, Accenture, TCS*
 
 **⚡ One-line answer**
-**Custom attribute directives** means directives applying reusable DOM styling or behavior using modern host property bindings.
+**Custom attribute directives** apply reusable DOM styling or behavior using modern host property bindings.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Attribute directives modify the appearance or behavior of existing DOM elements. Modern directives declare bindings using the decorator **host property**—a metadata object centralizing attribute, style, and event bindings without legacy @HostBinding and @HostListener boilerplate. When imperative manipulation is required, developers inject **Renderer2**—a platform-safe abstraction avoiding direct **ElementRef** access to remain compatible with Server-Side Rendering. In my project, writing an auto-resizing textarea directive with host property bindings simplified our form controls across multiple product views.
@@ -1158,7 +1158,7 @@ The Angular compiler lowers host property entries directly into component view c
 *Commonly asked at: Infosys, Deloitte, Wipro, TCS*
 
 **⚡ One-line answer**
-**Pure pipes** means pipes memoizing transformations on reference changes, whereas impure pipes run during every change pass.
+**Pure pipes** memoize transformations based on input changes (`Object.is`), whereas impure pipes run on every change pass.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Angular pipes transform values inside template expressions. A **pure pipe** evaluates only when its input arguments change by reference, using **memoization**—a caching technique returning previous outputs when input pointers match. An **impure pipe** executes during every change detection cycle regardless of whether inputs mutated. Placing complex calculations or array filtering inside an impure pipe triggers severe frame drops and UI sluggishness. In my project, replacing an impure search pipe with a computed signal restored 60 FPS table scrolling.
@@ -1255,7 +1255,7 @@ Angular traverses node injectors via parent pointers. If null is reached, it del
 *Commonly asked at: TCS, Infosys, Deloitte, Wipro*
 
 **⚡ One-line answer**
-**Provider recipes** means configuring DI bindings using useClass, useExisting, useFactory, and useValue with multi-provider options.
+**Provider recipes** configure DI bindings using `useClass`, `useExisting`, `useFactory`, and `useValue` with multi-provider options.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Angular DI supports four provider recipes to customize token resolution. The **useClass** recipe instantiates a specified concrete class for an abstract token. The **useFactory** recipe executes a dynamic factory function that injects runtime dependencies to construct complex services. The **useValue** recipe binds a static configuration object or runtime primitive to an InjectionToken. The useExisting recipe aliases one token to another without duplicate allocations. In my project, useFactory configured dynamic API client endpoints based on environment settings.
@@ -1399,7 +1399,7 @@ Reactive forms extend AbstractControl, maintaining internal value and status obs
 *Commonly asked at: Accenture, Cognizant, Capgemini, TCS*
 
 **⚡ One-line answer**
-**Dynamic forms** means FormArray manages variable-length control lists while AsyncValidatorFn verifies validity against asynchronous endpoints.
+**Dynamic forms** use `FormArray` for variable-length control lists and `AsyncValidatorFn` to validate against async endpoints.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Complex enterprise forms require dynamic collections and remote validation. The **FormArray** class manages an ordered, variable-length collection of form controls, enabling users to add or remove line items dynamically. For server-side checks like username availability, developers implement an **AsyncValidatorFn**—a validator returning an observable that emits validation error maps or null. To prevent server overload, we apply **validation debouncing**—delaying HTTP validation requests until typing stops. In my project, FormArray powered our dynamic invoice item builder.
@@ -1500,7 +1500,7 @@ When a route activates, the Router resolves the dynamic import promise, injects 
 *Commonly asked at: Accenture, Cognizant, Persistent, Deloitte*
 
 **⚡ One-line answer**
-**Functional route guards** means CanActivateFn functions using inject() and returning atomic UrlTree redirects to prevent race conditions.
+**Functional route guards** are `CanActivateFn` functions using `inject()` and returning atomic `UrlTree` redirects to prevent race conditions.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Modern route protection uses **CanActivateFn**—a functional guard that evaluates access permissions using inject() without class boilerplate. Instead of calling router.navigate() imperatively on auth failures, guards return an atomic **UrlTree**—a structured router object that instructs the router where to redirect. This provides **atomic navigation**—cancelling the current navigation and redirecting in a single atomic step without competing navigation race conditions. In my project, returning UrlTrees from functional auth guards eliminated flickering redirects across protected routes.
@@ -1661,13 +1661,20 @@ A hotel keycard expiring while friends order drinks: one person visits reception
 // ❌ Bad: triggering multiple concurrent refresh API calls
 catchError(err => auth.refreshToken()); // multi-request storms!
 
-// ✅ Good: concurrency lock with BehaviorSubject queue
+// ✅ Good: concurrency lock with BehaviorSubject queue + finalize reset (keep state per-service/DI, not module-global in SSR!)
 if (!isRefreshing) {
   isRefreshing = true;
+  refreshToken$.next(null);
   return auth.refreshToken().pipe(
-    switchMap(token => { isRefreshing = false; return next(clone(req, token)); })
+    switchMap(token => {
+      refreshToken$.next(token);
+      return next(clone(req, token));
+    }),
+    catchError(err => { auth.logout(); return throwError(() => err); }),
+    finalize(() => { isRefreshing = false; })
   );
 }
+return refreshToken$.pipe(filter(Boolean), take(1), switchMap(t => next(clone(req, t))));
 ```
 
 **⚠️ Likely follow-up**
@@ -1741,7 +1748,7 @@ In the V8 engine, an object is eligible for garbage collection only when no acti
 *Commonly asked at: Infosys, Capgemini, Wipro, TCS*
 
 **⚡ One-line answer**
-**Teardown patterns** means takeUntilDestroyed cleans subscriptions in TypeScript, while AsyncPipe unsubscribes automatically in templates.
+**Teardown patterns** use `takeUntilDestroyed()` for TypeScript subscriptions and `AsyncPipe` (or `toSignal()`) for template streams.
 
 **🗣️ Spoken answer (30–45 seconds)**
 Modern Angular provides declarative subscription teardown across templates and TypeScript. Inside templates, the **AsyncPipe** manages stream lifecycles—subscribing on view creation and unsubscribing when DOM nodes unmount. In TypeScript classes, developers apply **takeUntilDestroyed()**—an operator that registers unsubscriptions directly with **DestroyRef** within the active injection context. This eliminates manual ngOnDestroy boilerplate and subject unsubscription lists entirely. In my project, adopting takeUntilDestroyed and toSignal eliminated all manual subscription bookkeeping across fifty feature components.
@@ -1890,7 +1897,7 @@ SignalStore builds an object whose properties map directly to signals; patchStat
 *Commonly asked at: TCS, Cognizant, Persistent, Accenture*
 
 **⚡ One-line answer**
-**Deferrable views** means @defer lazily loads template segments on declarative triggers like viewport, interaction, hover, or idle.
+**Deferrable views** use `@defer` to lazily load template segments on declarative triggers like viewport, interaction, hover, or idle.
 
 **🗣️ Spoken answer (30–45 seconds)**
 The **@defer** block provides compiler-level declarative lazy loading for template segments. When detected, Angular isolates inner components into separate JavaScript chunks. At runtime, chunks download based on configured triggers: **on viewport** loads chunks when their placeholder enters the visible screen via IntersectionObserver, while **on idle** defers downloading until the main browser thread is quiet. Companion blocks like @placeholder and @loading manage visual transitions gracefully. In my project, deferring offscreen dashboard widgets reduced initial JavaScript bundle size by thirty-five percent.
@@ -1943,7 +1950,7 @@ The Angular compiler extracts @defer contents into a dynamic import() chunk, wir
 **Performance optimization** means applying OnPush detection, tracking @for loops, deferring views, and optimizing images via NgOptimizedImage.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Enterprise Angular performance requires optimizations across runtime, rendering, and asset loading. At runtime, enforce **OnPush change detection** and signals to prune unnecessary component dirty checking sweeps. In templates, always specify a **track expression** inside @for loops to preserve DOM node identity and eliminate row recreations. For visual media, apply **NgOptimizedImage**—a directive enforcing lazy loading, proper aspect ratios, and modern image formats. In my project, implementing this optimization checklist improved our Core Web Vitals score from 58 to 94.
+Enterprise Angular performance spans runtime, rendering, and bundle loading. At runtime, enforce **OnPush change detection** and Signals to avoid full-tree dirty checks. For large lists, combine **track expressions** inside `@for` with `@angular/cdk/scrolling` **virtual scrolling** to protect **INP (Interaction to Next Paint)**. Use `@defer` for non-critical widgets and **NgOptimizedImage** for responsive images and LCP. Applying these patterns keeps heavy dashboards responsive on mid-range mobile devices.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **OnPush change detection** — prunes clean subtrees during change passes
@@ -1994,13 +2001,13 @@ esbuild builds an exact dependency graph. Standalone components enable aggressiv
 **Global error handling** means extending ErrorHandler to intercept unhandled application exceptions and dispatch telemetry to observability platforms.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular routes all unhandled application exceptions through a centralized **ErrorHandler**—an injectable class whose default implementation prints errors to the browser console. By creating a custom error class and overriding the **handleError()** method, teams capture unhandled exceptions, extract user metadata, and execute **centralized logging**—forwarding structured diagnostic payloads to monitoring tools like Sentry. Register it using provideErrorHandler in app.config. In my project, our custom error handler caught unhandled promise rejections and alerted on-call engineers automatically.
+Angular routes unhandled application exceptions through a centralized **ErrorHandler**—an injectable class whose default implementation logs errors to the console. By overriding **handleError()**, teams capture exceptions, enrich them with user context, and forward them via **centralized logging** to Sentry or Application Insights. Register it in `app.config.ts` using `{ provide: ErrorHandler, useClass: GlobalErrorHandler }`. Centralizing uncaught promise and UI errors sped up incident triage.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ErrorHandler** — centralized class catching unhandled errors
 - ⭐ **handleError()** — method executed when an unhandled exception occurs
 - ⭐ **Centralized logging** — forwarding captured errors to remote observability platforms
-- **provideErrorHandler** — configures custom error handler in application bootstrap
+- **{ provide: ErrorHandler, useClass }** — provider token registering custom error handler in `app.config.ts`
 - **Zone.js** — intercepts asynchronous errors and directs them to handler
 
 **🧠 Memory hook**
@@ -2011,18 +2018,19 @@ A central emergency command center that receives alarms from every sensor in a s
 // ❌ Bad: local try-catch blocks that swallow errors silently
 try { init(); } catch (e) { /* ignored! */ }
 
-// ✅ Good: centralized global error handler service
+// ✅ Good: centralized global error handler (inject Injector/service in field initializer, NOT inside handleError!)
 @Injectable()
 export class GlobalErrorHandler implements ErrorHandler {
+  private readonly injector = inject(Injector);
   handleError(error: unknown): void {
-    inject(TelemetryService).logException(error);
+    this.injector.get(TelemetryService).logException(error);
   }
 }
 ```
 
 **⚠️ Likely follow-up**
 *Question:* Why should you avoid injecting HTTP services directly into an ErrorHandler constructor?
-*Answer:* ErrorHandler is instantiated before standard networking dependencies; constructor injection can trigger circular dependency crashes during application bootstrap.
+*Answer:* `ApplicationRef` depends on `ErrorHandler`, so injecting services like `HttpClient` or `Router` directly in `ErrorHandler`'s constructor can create an `NG0200` circular dependency during bootstrap; inject `Injector` lazily instead.
 
 **📊 Quick comparison**
 | Error Mechanism | Scope | Primary Purpose |
@@ -2043,13 +2051,13 @@ Zone.js catches unhandled promise rejections and asynchronous callbacks, routing
 **Angular security** means automatic sanitization escapes untrusted template values while DomSanitizer explicitly trusts verified safe markup.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Angular provides built-in **XSS protection** by treating all untrusted template values as dangerous by default. During binding evaluation, the compiler maps values to a specific **security context**—such as HTML, style, or URL—and automatically strips malicious scripts and handlers. When applications must render verified external markup, developers inject **DomSanitizer** and invoke bypassSecurityTrustHtml after strict server-side validation. In my project, DomSanitizer safely rendered dynamic SVG icons from our design system without exposing user inputs to script injection.
+Angular provides built-in **XSS protection** by escaping interpolated `{{ value }}` text and sanitizing risky bindings across each **security context** (HTML, style, URL, resource URL). Calling **DomSanitizer**'s `bypassSecurityTrustHtml()` **disables** Angular's built-in sanitization completely—so only call it *after* sanitizing untrusted markup with a library like **DOMPurify** (or let `[innerHTML]` / `sanitizer.sanitize(SecurityContext.HTML, ...)` handle it).
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **DomSanitizer** — service for bypassing Angular security sanitization
-- ⭐ **Security context** — categorizes bindings like HTML, style, URL
+- ⭐ **DomSanitizer** — Angular service providing both `sanitize()` and `bypassSecurityTrust*()` methods
+- ⭐ **Security context** — categorizes bindings like HTML, style, URL, resource URL
 - ⭐ **XSS protection** — stripping executable malicious scripts from markup
-- **bypassSecurityTrustHtml** — marks HTML string as safe for rendering
+- **bypassSecurityTrustHtml** — disables Angular sanitization; safe only after DOMPurify or trusted server sanitization
 - **Interpolation escaping** — automatically escapes HTML in template bindings
 
 **🧠 Memory hook**
@@ -2060,9 +2068,10 @@ Airport baggage security: all luggage is scanned by default, and only diplomatic
 // ❌ Bad: rendering raw HTML directly risks injection
 <div [innerHTML]="untrustedContent"></div>
 
-// ✅ Good: sanitize through DomSanitizer after verification
+// ✅ Good: sanitize untrusted markup with DOMPurify before bypassing Angular's check
 readonly safeHtml = computed(() => {
-  return this.sanitizer.bypassSecurityTrustHtml(this.content());
+  const clean = DOMPurify.sanitize(this.content());
+  return this.sanitizer.bypassSecurityTrustHtml(clean);
 });
 ```
 
@@ -2078,7 +2087,7 @@ readonly safeHtml = computed(() => {
 | `[src]` | URL sanitized | Only for trusted dynamic URLs |
 
 **🔬 Under the hood (optional)**
-Angular's compiler maps bindings to contexts (HTML, STYLE, SCRIPT, URL, RESOURCE_URL), applying regular expression cleaners per context.
+Angular's runtime maps bindings to contexts (`HTML`, `STYLE`, `SCRIPT`, `URL`, `RESOURCE_URL`). For `HTML`, it parses markup inside an inert DOM document (`InertBodyHelper`) against a safe tag/attribute allowlist and mXSS stabilization loop (never regex); `SCRIPT` and `RESOURCE_URL` reject untrusted values unless explicitly bypassed.
 
 ---
 
@@ -2110,7 +2119,7 @@ bootstrapApplication(AppComponent, {
 
 // ✅ Good: enable non-destructive hydration in application config
 bootstrapApplication(AppComponent, {
-  providers: [provideClientHydration()]
+  providers: [provideClientHydration(withEventReplay())] // Replays pre-hydration clicks; pairs with HTTP TransferState
 });
 ```
 
@@ -2133,10 +2142,10 @@ The server annotates DOM nodes with hydration IDs. On the client, Angular reconc
 *Commonly asked at: Infosys, Deloitte, Wipro, TCS*
 
 **⚡ One-line answer**
-**Stream termination nuances** means take(1) completes cleanly, first() throws on empty, and shareReplay(1) leaks memory without refCount true.
+**Stream termination nuances** determine completion and error behavior: `take(1)` completes cleanly, `first()` throws on empty, and `shareReplay(1)` leaks active streams without `refCount: true`.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Stream operators carry critical lifecycle differences. The **take(1)** operator emits the first value and completes cleanly without throwing if the stream finishes empty. Conversely, **first()** throws an EmptyError if the source completes without emitting. When caching streams with shareReplay(1), developers must configure **refCount: true**—which automatically unsubscribes from the source when all subscriber components unmount. Omitting refCount keeps subscriptions open permanently in memory. In my project, adding refCount: true fixed silent memory leaks in our global user session stream.
+Stream operators carry critical lifecycle differences. **take(1)** emits the first value and completes cleanly even if empty, whereas **first()** throws `EmptyError` on an empty stream and **single()** errors if 0 or >1 items emit. On long-lived, non-completing streams (like WebSockets), `shareReplay(1)` without **refCount: true** leaks the upstream subscription forever. Note that in RxJS 7, once a source **completes** (like `http.get`), `shareReplay({ bufferSize: 1, refCount: true })` keeps its completed `ReplaySubject` buffer and does not re-fetch—use `share({ connector: () => new ReplaySubject(1), resetOnComplete: true, resetOnRefCountZero: true })` if re-fetching is needed.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **take(1)** — emits first value and completes without empty error
@@ -2160,8 +2169,8 @@ readonly config$ = this.http.get('/config').pipe(
 ```
 
 **⚠️ Likely follow-up**
-*Question:* What happens when all subscribers unsubscribe from a shareReplay stream with refCount true?
-*Answer:* The internal subscriber reference counter reaches zero, unsubscribing from the source stream and disposing cached buffer allocations cleanly.
+*Question:* Does `shareReplay({ bufferSize: 1, refCount: true })` re-execute a completed `http.get()` when a new subscriber arrives?
+*Answer:* No. While `refCount: true` unsubscribes from active/non-completing sources when subscribers drop to 0, in RxJS 7 a completed `ReplaySubject` remains completed and replays its cached result without re-fetching.
 
 **📊 Quick comparison**
 | Operator | Zero Items Emitted | Multiple Items Emitted |
@@ -2237,7 +2246,7 @@ Standalone components allow the compiler to build a Directed Acyclic Graph of de
 **Push-pull cart** means modeling shopping carts with writable signals and computing tax, discounts, and totals using computed derivations.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Building a high-throughput shopping cart leverages Angular's **push-pull graph** architecture. Cart items and coupon codes live inside writable signals, while pricing calculations use **computed()** signals for subtotal, discount, tax, and final grand total. Signals guarantee **glitch-free evaluation**—ensuring derived totals never calculate with transient or inconsistent intermediate values during rapid item quantity adjustments. Dependent UI widgets pull updated totals synchronously only when rendered. In my project, this signal cart architecture handled rapid quantity updates smoothly without frame drops.
+Building a high-throughput shopping cart uses Angular's **push-pull graph**. Writable signals hold items and coupons, while `computed()` signals derive subtotal, tax, and grand total. Take a concrete diamond example: `price = 100`, `tax = price * 0.1`, `total = price + tax`—when `price` updates to `200`, RxJS `combineLatest` can briefly emit a glitch (`200 + 10 = 210`), whereas Signals guarantee **glitch-free evaluation** by marking nodes dirty first and pulling `total` once (`200 + 20 = 220`).
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Push-pull graph** — dirty flag propagation and lazy pulling
@@ -2272,7 +2281,7 @@ this.items.update(list => list.map(item =>
 | **Zoneless Support** | Requires manual trigger | Native automatic update |
 
 **🔬 Under the hood (optional)**
-The signals graph evaluates dependencies via topological sort, ensuring that grandTotal reads pristine, updated subtotal and tax values.
+The signals graph uses dirty-flag propagation plus version-stamped lazy pull evaluation so `grandTotal` always reads updated `subtotal` and `tax` values without intermediate glitches.
 
 ---
 
@@ -2439,13 +2448,20 @@ A group entering a secured room: when the keycard expires, one member gets a new
 // ❌ Bad: duplicate concurrent refresh calls on token expiry
 catchError(err => this.authService.refreshToken());
 
-// ✅ Good: concurrency lock with BehaviorSubject queue
+// ✅ Good: concurrency lock with BehaviorSubject queue + finalize reset (keep state per-service/DI, not module-global in SSR!)
 if (!isRefreshing) {
   isRefreshing = true;
+  refreshToken$.next(null);
   return auth.refreshToken().pipe(
-    switchMap(token => { isRefreshing = false; return next(clone(req, token)); })
+    switchMap(token => {
+      refreshToken$.next(token);
+      return next(clone(req, token));
+    }),
+    catchError(err => { auth.logout(); return throwError(() => err); }),
+    finalize(() => { isRefreshing = false; })
   );
 }
+return refreshToken$.pipe(filter(Boolean), take(1), switchMap(t => next(clone(req, t))));
 ```
 
 **⚠️ Likely follow-up**
@@ -2607,11 +2623,11 @@ flowchart TD
 
 1. **Push Phase (Dirty Flag Notification):** When a writable signal mutates via `.set()` or `.update()`, it does not immediately re-evaluate the entire downstream tree. Instead, it pushes a lightweight `DIRTY` notification down its dependent edges, marking consumers as needing re-evaluation.
 2. **Pull Phase (Lazy Memoized Evaluation):** When a consumer (such as an effect or template binding) reads a computed signal, the consumer pulls the value. If the computed signal is marked dirty, it evaluates its upstream producers and caches the result. If clean, it returns its cached value immediately.
-3. **Glitch-Free Topological Sorting:** Signals resolve the "diamond dependency problem" using dynamic topological sorting. Downstream nodes never observe intermediate contradictory states.
+3. **Glitch-Free Diamond Evaluation:** Signals resolve the "diamond dependency problem" (e.g., `price` -> `tax` -> `total` alongside `price` -> `total`) via dirty-flag propagation and version-stamped lazy pull evaluation, so downstream consumers never observe inconsistent intermediate values.
 
 ---
 
-## 🏛️ Architecture 2: Zoneless Microtask Batching & Change Detection Tree Traversal
+## 🏛️ Architecture 2: Zoneless Frame-Coalesced Scheduling & Change Detection Tree Traversal
 
 In Zoneless mode (`provideExperimentalZonelessChangeDetection()`), Angular coordinates view updates without Zone.js monkey-patching.
 
@@ -2620,24 +2636,23 @@ sequenceDiagram
     autonumber
     participant App as Component State (Signal)
     participant Graph as Signals Reactive DAG
-    participant Sched as Zoneless Scheduler
-    participant Queue as Microtask Queue (queueMicrotask)
+    participant Sched as Zoneless Scheduler (ChangeDetectionSchedulerImpl)
+    participant Raf as rAF / setTimeout Race (scheduleCallbackWithRafRace)
     participant Engine as Change Detection Engine (ApplicationRef)
     participant DOM as Browser DOM
 
     App->>Graph: signal.set(newValue)
     Graph->>Graph: Propagate DIRTY flags down DAG
-    Graph->>Sched: Request ApplicationRef.tick()
-    Sched->>Queue: Enqueue tick on microtask queue
-    Note over Queue: Coalesces 50 rapid signal updates into 1 turn
-    Queue->>Engine: Flush microtask turn -> ApplicationRef.tick()
+    Graph->>Sched: Notify dirty state
+    Sched->>Raf: Coalesce tick via rAF + setTimeout race
+    Note over Raf: Coalesces rapid signal updates into 1 tick
+    Raf->>Engine: ApplicationRef.tick()
     Engine->>Engine: Traverse marked component views (depth-first)
     Engine->>DOM: Patch updated text nodes & attributes
 ```
 
-- When signal state mutates, dirty flags notify the Zoneless scheduler.
-- The scheduler enqueues a single tick request onto the browser microtask queue using `queueMicrotask()`.
-- Fifty rapid synchronous mutations coalesce into a single DOM repaint cycle.
+- When signal state mutates, dirty flags notify the Zoneless scheduler (`ChangeDetectionSchedulerImpl`).
+- The scheduler coalesces rapid updates using `scheduleCallbackWithRafRace` (racing `requestAnimationFrame` with `setTimeout`) to trigger `ApplicationRef.tick()` cleanly before the next paint.
 
 ---
 

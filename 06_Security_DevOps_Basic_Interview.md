@@ -25,18 +25,18 @@
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro, Accenture*
 
 **⚡ One-line answer**
-**Authentication** means cryptographic verification of user or system identity, whereas Authorization determines permitted resources and actions.
+**Authentication** is the process of verifying claimed user or system identity, whereas authorization determines permitted resources and actions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Authentication** means validating caller identity through credentials, certificates, or tokens, returning HTTP 401 when invalid. In contrast, **authorization** evaluates verified user claims and roles to grant or deny resource access, returning **HTTP 403 Forbidden** when permissions are insufficient. Authentication must always execute before authorization. In ASP.NET Core, the middleware pipeline runs UseAuthentication to hydrate the ClaimsPrincipal before UseAuthorization inspects security policies. In our APIs, setting ClockSkew to zero ensures expired JWT tokens are rejected immediately.
+**Authentication** verifies caller identity through passwords, tokens, certificates, or multi-factor checks, returning **HTTP 401 Unauthorized** when valid credentials are missing or invalid. Watch the naming trap: HTTP 401 actually means *unauthenticated*. In contrast, **authorization** evaluates verified claims and roles to grant or deny access, returning **HTTP 403 Forbidden** when permissions are insufficient. In ASP.NET Core, `UseAuthentication` must run before `UseAuthorization` so `ClaimsPrincipal` is populated first. For strict APIs, we also tighten `ClockSkew` so expired tokens are rejected promptly.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Authentication** — cryptographic verification of user or system identity
+- ⭐ **Authentication** — verifying claimed user or system identity via credentials, tokens, certificates, or MFA
 - ⭐ **Authorization** — evaluating claims, roles, or policies to grant access
-- ⭐ **HTTP 403 Forbidden** — status returned when valid identities lack required permissions
-- **HTTP 401 Unauthorized** — status returned when authentication credentials are missing
-- **ClaimsPrincipal** — managed security object holding verified claims in HttpContext
-- **ClockSkew** — token-expiry grace period setting defaulting to five minutes
+- ⭐ **HTTP 403 Forbidden** — status returned when an authenticated identity lacks required permissions
+- **HTTP 401 Unauthorized** — status returned when valid credentials are missing, malformed, expired, or invalid (means *unauthenticated*)
+- **ClaimsPrincipal** — managed security object holding verified claims in `HttpContext`
+- **ClockSkew** — configurable token-expiry drift tolerance defaulting to five minutes in .NET
 
 **🧠 Memory hook**
 Passport proves your identity [Authentication]; Visa or boarding seat ticket gives you entry permission [Authorization].
@@ -50,14 +50,14 @@ flowchart LR
 ```
 
 **⚠️ Likely follow-up**
-**Question:** Why does ASP.NET Core return 401 instead of 403 when a user lacks a required role?
-**Answer:** If the request lacks authentication entirely, it returns 401. If the user is authenticated but fails role or policy checks, the framework returns 403 Forbidden.
+**Question:** Why does ASP.NET Core return 401 instead of 403, and what is the common HTTP status naming trap?
+**Answer:** HTTP 401 is named "Unauthorized" for historical reasons, even though it actually means *unauthenticated*—credentials are missing, malformed, expired, or invalid. HTTP 403 Forbidden means the user *is* authenticated, but fails role or policy checks.
 
 **📊 Quick comparison**
 | Feature | Authentication (AuthN) | Authorization (AuthZ) |
 | :--- | :--- | :--- |
 | Focus | Identity verification | Permission evaluation |
-| Failure Code | HTTP 401 Unauthorized | HTTP 403 Forbidden |
+| Failure Code | HTTP 401 Unauthorized (*Unauthenticated*) | HTTP 403 Forbidden (*Unauthorized*) |
 | Pipeline Order | Executes first (`UseAuthentication`) | Executes second (`UseAuthorization`) |
 
 ---
@@ -69,24 +69,24 @@ flowchart LR
 **OAuth 2.0** is an authorization framework for delegated permissions, OpenID Connect handles authentication, and JWT is the token format.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**OAuth 2.0** is an authorization framework issuing scoped access tokens to allow delegated third-party access to protected APIs. Layered directly on top, **OpenID Connect** is an identity protocol providing authentication and single sign-on by issuing an ID token containing user profile claims. A **JSON Web Token (JWT)** is the compact, cryptographically signed container format used to transport these identity claims across networks. In my project, client single-page apps use OpenID Connect for user sign-in and OAuth 2.0 access tokens to query backend microservices.
+**OAuth 2.0** is an authorization framework that issues scoped access tokens—either opaque reference strings or structured tokens—for delegated API access. Layered on top, **OpenID Connect** is an identity protocol that handles user sign-in and must issue a **JSON Web Token (JWT)** as its `id_token`. A **JWT** is a compact, URL-safe token format—most commonly a three-part signed JWS, though encrypted JWE and unsecured variants also exist. In a typical enterprise SPA setup, the frontend signs users in with OIDC and calls backend microservices with OAuth 2.0 access tokens.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **OAuth 2.0** — delegated authorization framework issuing scoped access tokens
+- ⭐ **OAuth 2.0** — delegated authorization framework issuing scoped access tokens (JWT or opaque)
 - ⭐ **OpenID Connect** — identity authentication protocol layered on top of OAuth 2.0
-- ⭐ **JSON Web Token (JWT)** — compact, cryptographically signed container format transporting identity claims
-- **Access token** — bearer token presented in HTTP headers authorizing API access
-- **ID token** — security token meant exclusively for client applications reading profile
+- ⭐ **JSON Web Token (JWT)** — compact URL-safe token format (signed JWS, encrypted JWE, or unsecured) carrying claims
+- **Access token** — bearer token presented to APIs to authorize access (may be JWT or opaque reference token)
+- **ID token** — OIDC JWT meant exclusively for client applications reading user identity claims
 - **Scope** — granular permission boundary requested by client applications
 
 **🧠 Memory hook**
-OIDC is your passport at hotel check-in; OAuth is the valet parking key that only runs the car engine; JWT is the RFID chip inside the keycard.
+OIDC is your passport at hotel check-in; OAuth is the valet parking key that only runs the car engine; JWT is the RFID chip format inside the keycard.
 
 **💻 Code**
 ```mermaid
 flowchart TD
-    OIDC["OpenID Connect (OIDC)<br>Authentication (Identity)<br>Outputs: id_token"] --> OAuth["OAuth 2.0 Framework<br>Delegated Authorization (Permissions)<br>Outputs: access_token"]
-    OAuth --> JWT["JSON Web Token (JWT)<br>The Cryptographic Format<br>(Header . Payload . Signature)"]
+    OIDC["OpenID Connect (OIDC)<br>Authentication (Identity)<br>Outputs: id_token (must be JWT)"] --> OAuth["OAuth 2.0 Framework<br>Delegated Authorization (Permissions)<br>Outputs: access_token (JWT or Opaque)"]
+    OAuth --> JWT["JSON Web Token (JWT)<br>Compact URL-Safe Format<br>(e.g., 3-part JWS: Header . Payload . Signature)"]
 ```
 
 **⚠️ Likely follow-up**
@@ -106,18 +106,18 @@ flowchart TD
 *Commonly asked at: TCS, Infosys, Wipro, Accenture, Cognizant*
 
 **⚡ One-line answer**
-**JSON Web Token (JWT)** is a compact URL-safe token format consisting of Header, Payload, and digital Signature parts.
+**JSON Web Token (JWT)** is a compact, URL-safe token format—most commonly a three-part JWS (`Header.Payload.Signature`), though it can also be a five-part encrypted JWE or unsecured.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **JSON Web Token (JWT)** consists of three Base64URL-encoded parts separated by periods. The JOSE Header specifies the token type and cryptographic algorithm. The payload contains **payload claims**, which are key-value statements detailing user identity, issuer, audience, and expiration. The server verifies integrity using the **digital signature**, meaning a cryptographic hash computed across the header and payload using the identity provider's key. If calculated hashes match, the token is authentic. In my project, rejecting unsigned tokens prevented token tampering vulnerabilities.
+A signed **JSON Web Token (JWS)** has three Base64URL-encoded parts separated by dots. The JOSE Header specifies the token type and signing algorithm, while the payload holds **payload claims** such as user ID, issuer, audience, and expiration. To prove the token was not altered, the server verifies the third part: either a **Message Authentication Code (HMAC for HS256)** or an **asymmetric digital signature (RS256 or ES256)** computed over the header and payload. In APIs we maintained, rejecting `alg=none` tokens and enforcing `ValidAlgorithms` prevented signature-bypass tampering.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **JSON Web Token (JWT)** — compact URL-safe security token transporting signed identity claims
+- ⭐ **JSON Web Token (JWT)** — compact URL-safe token format (three-part JWS, five-part JWE, or unsecured)
 - ⭐ **Payload claims** — key-value statements detailing user identity and token validity
-- ⭐ **Digital signature** — cryptographic hash verifying token authenticity and message integrity
+- ⭐ **Digital signature** — asymmetric signature (RS256/ES256) or HMAC (HS256) verifying token integrity and authenticity
 - **JOSE Header** — metadata section defining signing algorithm and token type
 - **Base64URL** — URL-safe string encoding scheme representing binary token data
-- **ClockSkew** — server time drift tolerance that should be set to zero
+- **ClockSkew** — configurable server time-drift tolerance (defaults to 5 minutes in .NET; often set to `TimeSpan.Zero` or a small tolerance when clocks are NTP-synced)
 
 **🧠 Memory hook**
 A signed concert wristband: Header is the band material, Payload is your printed seat name, Signature is the holographic anti-counterfeit seal.
@@ -141,7 +141,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | Header | Algorithm & key ID | Instructs validator which key to use |
 | Payload | Claims (`sub`, `exp`, roles) | Carries user attributes and permissions |
-| Signature | Cryptographic hash | Proves token was not altered in transit |
+| Signature | HMAC (HS256) or asymmetric signature (RS256/ES256) | Proves token integrity and issuer authenticity |
 
 ---
 
@@ -152,18 +152,18 @@ flowchart LR
 **RS256** is an asymmetric signing algorithm using a private key to sign and public keys to verify tokens.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Symmetric signing uses **HS256**, meaning a single shared secret key shared between the token issuer and all resource APIs, creating security risks if any service leaks the secret. In contrast, **RS256** is an asymmetric algorithm using an identity provider's private key to sign tokens, while resource APIs verify signatures using the matching public key. APIs fetch public keys dynamically from a **JSON Web Key Set (JWKS)** endpoint. In my project, adopting RS256 enabled non-repudiation and zero-downtime key rotation across our microservices.
+Symmetric signing uses **HS256**, where the auth server and every resource API share one secret key—so if a single service leaks that secret, attackers can forge tokens for any service. In contrast, **RS256** is asymmetric: only the identity provider holds the private key to sign tokens, while APIs verify signatures using the matching public key fetched from a **JSON Web Key Set (JWKS)** endpoint. This gives strong issuer origin authentication and enables zero-downtime key rotation across distributed microservices.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **RS256** — asymmetric algorithm using RSA public and private key pairs
 - ⭐ **HS256** — symmetric algorithm using a single shared secret key
 - ⭐ **JSON Web Key Set (JWKS)** — standard endpoint publishing public keys for signature verification
-- **Non-repudiation** — cryptographic proof that only the private key owner signed token
+- **Asymmetric origin authentication** — proof that only the private-key holder (the IdP) signed the token (distinct from user-level legal non-repudiation)
 - **Key rotation** — updating signing certificates dynamically without service downtime
 - **Shared secret vulnerability** — risk where compromised consumers can forge authentication tokens
 
 **🧠 Memory hook**
-HS256 is one physical key duplicated among roommates; RS256 is a public postbox slot anyone can drop mail into, but only the postman holds the key to open.
+HS256 is a shared house key duplicated among servers; RS256 is an official wax seal—only the auth server holds the signet ring (private key) to stamp it, while any API with the public key can verify it.
 
 **💻 Code**
 ```mermaid
@@ -190,7 +190,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | Signing Key | Shared secret | Private key (Auth server only) |
 | Validation Key | Same shared secret | Public key (JWKS endpoint) |
-| Non-Repudiation | No (both parties share key) | Yes (only private key can sign) |
+| Issuer Origin Proof | No (any holder of shared secret can sign) | Yes (only IdP private key can sign; not user-level legal non-repudiation) |
 | Microservices Fit | Monolith or private subnet | Standard enterprise default |
 
 ---
@@ -199,15 +199,15 @@ flowchart TD
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro, Walmart*
 
 **⚡ One-line answer**
-**Token revocation** means invalidating stateless access tokens prior to expiration using centralized distributed cache blacklists.
+**Token revocation** is the invalidation of active refresh, opaque, or stateless tokens before natural expiry using server-side checks such as refresh-token deletion or a distributed `jti` denylist.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Because JSON Web Tokens are stateless, servers cannot naturally revoke them before their expiration timestamp. Senior architectures address this by pairing short-lived access tokens with a **refresh token**, meaning a long-lived revokable token stored securely in the database. When immediate logout occurs, the server marks the refresh token revoked. For instant access token invalidation, the server stores the token's unique JTI inside a high-speed **Redis blacklist**, checking incoming requests against the cache. In my project, this **token revocation** pattern provided sub-second session revocation.
+Because stateless JWTs stay valid until their `exp` timestamp, **token revocation** pairs short-lived access tokens with server-side invalidation. First, the auth server stores each **refresh token** in a database or cache and revokes it on logout or password reset. Second, for instant access-token invalidation, the API writes the token's unique `jti`—or a user-level `revoked_before` timestamp—into a **Redis denylist** with a TTL matching the token's remaining lifetime. In a financial API we maintained, checking this denylist on protected endpoints delivered sub-second logout without relational database bottlenecks.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Token revocation** — invalidating active access tokens prior to natural expiration time
-- ⭐ **Refresh token** — long-lived revokable token used to obtain new access tokens
-- ⭐ **Redis blacklist** — in-memory distributed cache storing revoked token identifiers
+- ⭐ **Token revocation** — invalidating active refresh, opaque, or access tokens prior to natural expiry
+- ⭐ **Refresh token** — long-lived revocable credential used to obtain new access tokens
+- ⭐ **Redis denylist** — in-memory distributed cache storing revoked `jti` IDs or `revoked_before` timestamps
 - **JTI (JWT ID)** — unique identifier claim embedded in tokens for revocation tracking
 - **Stateless token** — token verifiable independently without querying central database state
 - **Sliding expiration** — extending session lifetime dynamically during active user activity
@@ -230,12 +230,12 @@ flowchart TD
 
 **⚠️ Likely follow-up**
 **Question:** Does checking Redis on every request destroy JWT statelessness?
-**Answer:** Yes, it introduces state. To minimize latency, we only check Redis on state-modifying operations (POST, PUT, DELETE) or financial transactions, while standard reads rely on short 5-minute expirations.
+**Answer:** Yes, it introduces a lightweight stateful lookup, trading pure statelessness for instant revocation. Even `GET` endpoints often return sensitive PII after a logout or account compromise, so high-security APIs should not skip revocation checks on reads—keep Redis lookups sub-millisecond with cluster availability and fail-closed policies where required.
 
 **📊 Quick comparison**
 | Strategy | Latency Impact | Revocation Speed | Best Use Case |
 | :--- | :--- | :--- | :--- |
-| Short Expiry (5–15 min) | Zero (pure math) | Delayed until expiry | Standard reads |
+| Short Expiry (5–15 min) | Zero (pure math) | Delayed until expiry | Low-risk or non-sensitive data |
 | Redis `jti` Blocklist | Sub-millisecond | Instant | Logout & emergency lock |
 | Refresh Revocation | Zero during session | At next refresh cycle | Password change / session end |
 
@@ -245,16 +245,16 @@ flowchart TD
 *Commonly asked at: TCS, Infosys, Cognizant, Accenture, Capgemini*
 
 **⚡ One-line answer**
-**CORS** is a browser security protocol that permits or restricts web pages from requesting resources across different origins.
+**CORS** is an HTTP-header mechanism that lets servers tell browsers which cross-origin pages are allowed to read their responses.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The browser enforces the **Same-Origin Policy**, meaning a core security rule blocking client scripts from reading HTTP responses from a different origin unless permitted. To allow cross-domain requests, servers implement **CORS**, which is an HTTP header exchange negotiating access permissions between browser and server. Before non-simple requests execute, the browser sends a **preflight OPTIONS request** to inspect allowed HTTP methods, origins, and headers. In my project, configuring strict allowed origins in ASP.NET Core middleware prevented cross-origin data leakage while blocking insecure wildcard access.
+Browsers enforce the **Same-Origin Policy**, which blocks client scripts from reading responses across a different origin—defined as **scheme, host, and port**—unless the server explicitly permits it. Simple requests are still sent to the server, while non-simple requests trigger a **preflight OPTIONS request** first to verify allowed origins, methods, and headers before sending the actual payload. Servers configure **CORS** headers in ASP.NET Core to publish those permissions. When deploying a banking SPA and API on separate subdomains, an explicit origin allowlist prevented cross-origin data reads while blocking insecure wildcards.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **CORS** — browser mechanism managing cross-origin resource sharing via HTTP headers
-- ⭐ **Same-Origin Policy** — security standard restricting documents from accessing different domain resources
-- ⭐ **Preflight OPTIONS request** — preliminary browser request verifying server permissions before sending payload
-- **Access-Control-Allow-Origin** — HTTP response header specifying authorized client origin domains
+- ⭐ **CORS** — HTTP-header mechanism controlling cross-origin response access in browsers
+- ⭐ **Same-Origin Policy** — browser rule restricting scripts from reading responses across differing origins (`scheme + host + port`)
+- ⭐ **Preflight OPTIONS request** — preliminary browser request verifying server permissions before sending non-simple payloads
+- **Access-Control-Allow-Origin** — HTTP response header specifying authorized client origins
 - **Access-Control-Allow-Credentials** — header allowing client cookies and authorization headers across origins
 - **Origin header** — request header sent by browser identifying calling site origin
 
@@ -284,7 +284,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | `GET` with standard headers | No | Simple request |
 | `POST` with `application/json` | Yes | Content-Type is non-simple |
-| Request with `Authorization: Bearer` | Yes | Custom header requires pre-approval |
+| Request with `Authorization: Bearer` | Yes | Non-CORS-safelisted header requires preflight approval |
 
 ---
 
@@ -295,7 +295,7 @@ sequenceDiagram
 **Parameterized query** is a database query mechanism that separates executable SQL code from user-supplied input parameters.
 
 **🗣️ Spoken answer (30–45 seconds)**
-SQL injection happens when untrusted user input alters database query syntax. We eliminate this vulnerability using a **parameterized query**, which treats all user inputs strictly as typed data parameters rather than executable SQL code. In contrast, **Cross-Site Scripting (XSS)** occurs when malicious scripts are injected into web pages and executed by victim browsers. We prevent XSS using **context-aware encoding**, meaning encoding dynamic HTML output, and configuring Content-Security-Policy headers. In my project, using EF Core LINQ queries and automated anti-XSS encoding eliminated both vulnerability classes completely.
+SQL injection happens when untrusted user input alters database query syntax. We eliminate this vulnerability using a **parameterized query**, which treats all user inputs strictly as typed data parameters rather than executable SQL code. In contrast, **Cross-Site Scripting (XSS)** occurs when malicious scripts are injected into web pages and executed by victim browsers. We prevent XSS using **context-aware encoding** on dynamic HTML output alongside strict Content-Security-Policy headers. Using EF Core LINQ queries and automated HTML encoding prevents both vulnerability classes cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Parameterized query** — query mechanism treating user input strictly as data values
@@ -341,7 +341,7 @@ flowchart TD
 **WebApplicationFactory** is an in-memory test harness that boots the full ASP.NET Core pipeline for integration testing.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Unit testing validates individual methods in isolation, using **mocking frameworks** like Moq to simulate external dependencies without hitting network or disk resources. In contrast, integration testing uses **WebApplicationFactory**, which is an in-memory test server bootstrapping the complete ASP.NET Core pipeline, including routing, model validation, and authorization filters. We combine WebApplicationFactory with **Testcontainers**, meaning ephemeral Docker containers providing real PostgreSQL or SQL Server databases for tests. In my project, integration tests running against Testcontainers caught EF Core SQL translation bugs that unit tests missed.
+Unit testing validates individual methods in isolation, using **mocking frameworks** like Moq to simulate external dependencies without hitting network or disk resources. In contrast, integration testing uses **WebApplicationFactory**, an in-memory test server bootstrapping the complete ASP.NET Core pipeline, including routing, model validation, and authorization filters. We combine `WebApplicationFactory` with **Testcontainers**—ephemeral Docker containers providing real PostgreSQL or SQL Server databases for tests. Running integration tests against Testcontainers catches EF Core SQL translation bugs that unit tests miss.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **WebApplicationFactory** — in-memory test harness hosting and executing the complete web pipeline
@@ -392,7 +392,7 @@ flowchart TD
 **Multi-Stage Build** is a Docker container pattern separating heavy compilation environments from hardened, lightweight production runtime images.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Multi-Stage Build** uses multiple FROM statements in a single Dockerfile, compiling source code inside a heavy SDK image in stage one, then copying only compiled binaries into a **hardened runtime image** in stage two. This shrinks production images from eight hundred megabytes down to eighty megabytes. Furthermore, configuring a **non-root user** ensures container processes run without root privileges, minimizing the attack surface. In my project, multi-stage builds using Ubuntu Chiseled images cut deployment transfer times by ninety percent while eliminating security vulnerabilities.
+A **Multi-Stage Build** uses multiple `FROM` stages in one Dockerfile: stage one compiles source code inside a heavy SDK image, and stage two copies only the published binaries into a **hardened runtime image**. This shrinks production images from roughly 850 MB down to around 100 MB. Running as a **non-root user** limits container privileges, while **Chiseled containers**—which remove `/bin/sh` and package managers like `apt` or `apk`—stop attackers from spawning shells or installing tools after a breach, shrinking the CVE footprint and **attack surface** rather than eliminating all vulnerabilities.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Multi-Stage Build** — Dockerfile pattern isolating compilers from final production container images
@@ -400,7 +400,7 @@ A **Multi-Stage Build** uses multiple FROM statements in a single Dockerfile, co
 - ⭐ **Non-root user** — unprivileged container account restricting process execution permissions for security
 - **Layer caching** — ordering build instructions to reuse cached container filesystem layers
 - **Attack surface** — aggregate system entry points vulnerable to security exploitation
-- **Chiseled containers** — minimal distroless container images containing only essential application dependencies
+- **Chiseled containers** — minimal distroless container images stripped of `/bin/sh` and package managers (`apt`/`apk`) to reduce CVEs
 
 **🧠 Memory hook**
 Commercial kitchen: chefs use heavy mixers and cleavers to prepare food in the kitchen, but waiters only bring the clean porcelain plate to the dining table.
@@ -415,7 +415,7 @@ RUN dotnet restore
 COPY . .
 RUN dotnet publish -c Release -o /app/publish /p:UseAppHost=false
 
-# Stage 2: Final Runtime
+# Stage 2: Final Runtime (use 8.0-noble-chiseled for zero-shell hardening, or 8.0-alpine if shell debugging is needed)
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS final
 WORKDIR /app
 COPY --from=build /app/publish .
@@ -440,34 +440,34 @@ ENTRYPOINT ["dotnet", "MyApi.dll"]
 *Commonly asked at: TCS, Infosys, Cognizant, Wells Fargo, Walmart*
 
 **⚡ One-line answer**
-**Liveness Probe** is a Kubernetes diagnostic check that restarts container processes when unrecoverable deadlocks or crashes occur.
+**Liveness Probe** is a Kubernetes diagnostic check that restarts a hung or deadlocked container inside its existing Pod when the process stops responding.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Liveness Probe** monitors container process health, instructing Kubernetes to kill and restart the pod when application deadlocks or fatal freezes occur. In contrast, a **Readiness Probe** determines whether a container is ready to accept incoming network traffic, temporarily removing unhealthy pods from service load balancers without restarting them. You must never query external databases inside liveness checks, because database latency spikes trigger a **cascading reboot storm**, crashing the entire cluster. In my project, separating health endpoints into lightweight liveness and comprehensive readiness stabilized our microservices.
+A **Liveness Probe** monitors whether a running process is hung or deadlocked—crashed processes already exit and restart via `restartPolicy`—telling the kubelet to restart the **container** inside the existing Pod. In contrast, a **Readiness Probe** checks whether the app can accept traffic; on failure, Kubernetes marks the endpoint not ready and stops routing requests without restarting the container. Never query external databases in a liveness check, because database slowdowns trigger a **cascading reboot storm** across the cluster. Separating `/healthz/live` and `/healthz/ready` keeps microservices stable during transient dependency outages.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Liveness Probe** — diagnostic health check triggering container restarts upon fatal deadlocks
-- ⭐ **Readiness Probe** — gatekeeper check routing traffic only to fully warmed containers
-- ⭐ **Cascading reboot storm** — cluster failure caused when shared dependency outages trigger fleet restarts
+- ⭐ **Liveness Probe** — diagnostic health check restarting a hung container inside the existing Pod
+- ⭐ **Readiness Probe** — gatekeeper check routing traffic only to fully warmed, ready endpoints
+- ⭐ **Cascading reboot storm** — cluster failure caused when shared dependency outages trigger fleet-wide restarts
 - **Startup Probe** — grace period check protecting slow-starting legacy container workloads
-- **Endpoint slice** — Kubernetes resource tracking network addresses of ready pods
+- **Endpoint slice** — Kubernetes resource tracking Pod network endpoints along with readiness and terminating flags
 - **Kubelet** — primary node agent responsible for running container health probes
 
 **🧠 Memory hook**
-Liveness is checking for a heartbeat [restart if dead]; Readiness is checking if an employee is fit for work [rest if feverish].
+Liveness = dead (process hung) -> RESTART container; Readiness = busy (dependencies down or warming up) -> STOP traffic without restarting.
 
 **💻 Code**
 ```mermaid
 flowchart TD
     subgraph Liveness["Liveness Probe (/healthz/live)"]
         LP{"Is Process Frozen<br>or Deadlocked?"}
-        LP -- "YES (Failed)" --> RESTART["Kubelet KILLS and Restarts Container"]
+        LP -- "YES (Failed)" --> RESTART["Kubelet KILLS and Restarts Container in Pod"]
         LP -- "NO (200 OK)" --> KEEP["Keep Container Running"]
     end
 
     subgraph Readiness["Readiness Probe (/healthz/ready)"]
         RP{"Can Pod Handle<br>User Traffic Right Now?"}
-        RP -- "NO (503 Service Unavailable)" --> REMOVE["Remove Pod from Load Balancer<br>(Zero User Errors!)"]
+        RP -- "NO (503 Service Unavailable)" --> REMOVE["Mark Endpoint Not Ready<br>(Stop Routing Traffic)"]
         RP -- "YES (200 OK)" --> ROUTE["Route Inbound Client Traffic to Pod"]
     end
 ```
@@ -492,7 +492,7 @@ flowchart TD
 **Blue-Green Deployment** is a deployment strategy switching 100% of production traffic instantly between two identical environment stacks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Blue-Green Deployment** maintains two identical production environments, deploying new code to the idle Green stack before flipping router traffic instantly from Blue to Green, enabling immediate rollback if issues emerge. In contrast, **Canary Deployment** routes a fractional percentage of live user traffic—such as five percent—to the new version, expanding traffic progressively while monitoring error rates to limit the **blast radius**. Both patterns require backward-compatible database migrations using the expand-and-contract pattern. In my project, Canary deployments via Kubernetes ingress prevented flawed releases from affecting our entire user base.
+**Blue-Green Deployment** maintains two identical production environments, deploying new code to the idle Green stack before flipping router traffic instantly from Blue to Green, enabling immediate rollback if issues emerge. In contrast, **Canary Deployment** routes a small percentage of live user traffic—such as five percent—to the new version, expanding traffic progressively while monitoring error rates to limit the **blast radius**. Both patterns require backward-compatible database migrations using the expand-and-contract pattern. For high-traffic releases, Canary deployments via Kubernetes ingress prevent flawed builds from affecting the entire user base.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Blue-Green Deployment** — deployment strategy switching traffic completely between two identical environments

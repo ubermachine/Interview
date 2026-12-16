@@ -213,6 +213,69 @@ manifest = [
         "type": "deep",
         "icon": "🧠",
         "domain": "09. CLR Ultra-Deep Internals"
+    },
+    {
+        "id": "notes_00_Quick_Gists_Notes",
+        "filename": "notes/00_Quick_Gists_Notes.md",
+        "title": "Notes Hub: Quick Gists Index",
+        "badge": "📝 Notes Hub",
+        "type": "notes",
+        "icon": "🗂️",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_01_CSharp_OOP_Design_Patterns",
+        "filename": "notes/01_CSharp_OOP_Design_Patterns.md",
+        "title": "C# OOP, SOLID & Design Patterns",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "🧱",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_02_CSharp_Delegates_And_DI",
+        "filename": "notes/02_CSharp_Delegates_And_DI.md",
+        "title": "C# Delegates & Dependency Injection",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "🔌",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_03_SQL_Server_Quick_Notes",
+        "filename": "notes/03_SQL_Server_Quick_Notes.md",
+        "title": "SQL Server, Statistics & Indexes",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "🗄️",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_04_Angular_Quick_Notes",
+        "filename": "notes/04_Angular_Quick_Notes.md",
+        "title": "Angular Directives & Async RxJS",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "🅰️",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_05_Coding_Practice_DSA_Guide",
+        "filename": "notes/05_Coding_Practice_DSA_Guide.md",
+        "title": "Coding Practice & DSA Patterns (C#)",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "💻",
+        "domain": "10. Personal Quick Notes (Gists)"
+    },
+    {
+        "id": "notes_06_System_Architecture_SDLC_Notes",
+        "filename": "notes/06_System_Architecture_SDLC_Notes.md",
+        "title": "System Architecture & SDLC",
+        "badge": "📝 Notes",
+        "type": "notes",
+        "icon": "🏗️",
+        "domain": "10. Personal Quick Notes (Gists)"
     }
 ]
 

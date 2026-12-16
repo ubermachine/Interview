@@ -91,7 +91,7 @@ SELECT Salary FROM RankedSalaries WHERE Rnk = 2;
 | DISTINCT OFFSET-FETCH | Yes with DISTINCT | Yes modify OFFSET value | Modern clean syntax |
 
 **🔬 Under the hood (optional)**
-DENSE_RANK evaluates over the window specification using a Segment and Sequence Project operator in the execution plan, consuming minimal memory grant.
+When an ordered index is present, DENSE_RANK evaluates via Segment and Sequence Project operators with minimal memory; without a supporting index, a Sort operator runs first and requires a memory grant.
 
 ---
 
@@ -174,7 +174,11 @@ INNER JOIN dbo.TableB b ON a.Code = b.Code;
 
 -- ✅ Explicit handling ensures matching for missing codes
 SELECT a.AccId, b.Status FROM dbo.TableA a 
-INNER JOIN dbo.TableB b ON ISNULL(a.Code, '') = ISNULL(b.Code, '');
+-- ✅ Explicitly matching NULLs safely while preserving SARGability (SQL 2022+: ON a.Code IS NOT DISTINCT FROM b.Code)
+SELECT a.AccId, b.Status
+FROM dbo.TableA a
+INNER JOIN dbo.TableB b
+    ON a.Code = b.Code OR (a.Code IS NULL AND b.Code IS NULL);
 ```
 
 **⚠️ Likely follow-up**
@@ -250,13 +254,13 @@ UNION uses either a Sort (Distinct Sort) or Aggregate (Hash Aggregate) physical 
 *Commonly asked at: TCS, Accenture, HCL, LTIMindtree*
 
 **⚡ One-line answer**
-**Stored procedure** is a precompiled procedural block that can modify data, manage transactions, and return multiple results.
+**Stored procedure** is a server-side T-SQL routine compiled on first execution and cached, supporting DML and transactions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **stored procedure** is a precompiled procedural routine that can execute DML statements and manage transactions with BEGIN and COMMIT. In contrast, a user-defined function computes values and must be strictly **side-effect-free**, meaning it cannot modify database tables or alter session state. Scalar functions often cause RBAR—row-by-row iteration that blocks parallelism. To avoid this, we use an **inline Table-Valued Function (iTVF)**, which is a set-based UDF the optimizer inlines directly into the calling execution plan without iterative row penalties.
+A **stored procedure** is a T-SQL routine whose execution plan is compiled on first run and cached; it can execute DML statements and manage transactions with BEGIN and COMMIT. In contrast, a user-defined function computes values and must be **side-effect-free**, meaning it cannot modify database tables or alter session state. Scalar functions often cause RBAR—row-by-row iteration that blocks parallelism. To avoid this, we use an **inline Table-Valued Function (iTVF)**, which the optimizer inlines directly into the outer execution plan.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Stored procedure** — precompiled procedural block modifying data and controlling transactions
+- ⭐ **Stored procedure** — cached T-SQL routine modifying data and controlling transactions
 - ⭐ **Side-effect-free** — relational rule preventing functions from modifying table state
 - ⭐ **Inline Table-Valued Function (iTVF)** — set-based UDF the optimizer inlines into outer query
 - **RBAR** — row by agonizing row iterative execution pattern
@@ -288,7 +292,7 @@ RETURNS TABLE AS RETURN (SELECT (@Amt * 0.10) AS Discount);
 | Transactions | Can manage transactions | Transactions prohibited |
 | Usage in SELECT | Cannot be queried directly | Can be joined directly |
 | Return values | Status code or result sets | Single scalar or table |
-| Determinism | Procedural execution | Can be non-deterministic |
+| Determinism | Side-effects allowed | Side-effect-free (no `NEWID()`/`RAND()`) |
 
 **🔬 Under the hood (optional)**
 Scalar UDFs historically forced row-by-row iteration (RBAR) and blocked parallelism. SQL Server 2019 introduced Scalar UDF Inlining to translate scalar functions into relational subqueries.
@@ -302,7 +306,7 @@ Scalar UDFs historically forced row-by-row iteration (RBAR) and blocked parallel
 **Temporary table** means a physical table created in TempDB with statistics, indexes, and parallel execution support.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** is a non-persisted syntactic view that expands inline into the main query without statistics. A **table variable** is a lightweight table structure residing in TempDB that lacks distribution statistics, causing the optimizer to estimate a default single-row cardinality. In contrast, a **temporary table** means a physical table created in TempDB supporting full column statistics, secondary indexes, and parallel execution plans. In my project, replacing large recursive CTEs with indexed temporary tables cut batch execution from minutes to seconds.
+A **CTE** is a non-persisted query expression that expands inline each time it is referenced without its own statistics. A **table variable** is a lightweight TempDB structure lacking distribution statistics (so the optimizer estimates 1 row unless deferred compilation applies), and notably it does not roll back on `ROLLBACK TRANSACTION`. In contrast, a **temporary table** is a physical TempDB table supporting column statistics, secondary indexes, and full transaction rollback. In a batch ETL proc, replacing multi-referenced CTEs with indexed temp tables avoided repeated scans and cut runtime dramatically.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Temporary table** — physical TempDB table with full column statistics and indexes
@@ -333,9 +337,9 @@ SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000;
 **📊 Quick comparison**
 | Feature | CTE | Table Variable | Temp Table |
 | --- | --- | --- | --- |
-| Storage location | None unpersisted query | TempDB and memory cache | TempDB physical pages |
+| Storage location | None (inline query expression) | TempDB pages (Buffer Pool) | TempDB pages (Buffer Pool) |
 | Statistics | Inherits from base tables | Zero column statistics | Full column statistics |
-| Secondary indexes | Not supported | Only PRIMARY / UNIQUE | Fully supported |
+| Secondary indexes | Not supported | Inline `INDEX` (SQL 2014+); no `CREATE INDEX` | Fully supported |
 | Scope lifetime | Single SQL statement | Current batch or procedure | Current session or proc |
 | Ideal data size | Inline query readability | Under 100 rows | Thousands to millions |
 
@@ -353,13 +357,13 @@ SQL Server 2019 introduced Table Variable Deferred Compilation, compiling execut
 **Primary Key** is an entity integrity constraint that uniquely identifies rows and strictly rejects all NULLs.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Primary Key** is an **entity integrity** constraint—a rule ensuring every table record has a distinct non-null identity. By default, SQL Server automatically creates a **clustered index** on the primary key column to physically order rows. In contrast, a unique key enforces column uniqueness while permitting exactly one NULL value across the entire column. A table allows only one primary key but multiple unique keys. In my project, we place unique keys on user emails and alternate business identifiers.
+A **Primary Key** is an **entity integrity** constraint—a rule ensuring every table record has a distinct non-null identity. By default, SQL Server creates a **clustered index** on the primary key column. In contrast, a unique key enforces column uniqueness while permitting **at most one NULL** value in SQL Server. A table allows only one primary key but multiple unique keys—for example, on user emails and alternate business IDs.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Primary Key** — constraint uniquely identifying rows while rejecting all NULL values
 - ⭐ **Entity integrity** — relational rule requiring unique identity for every record
-- ⭐ **Clustered index** — table's physical row order stored as a B-tree
-- **Unique key** — constraint enforcing uniqueness while permitting exactly one NULL
+- ⭐ **Clustered index** — B-tree whose leaf level stores the table's rows
+- **Unique key** — constraint enforcing uniqueness while permitting at most one NULL in SQL Server
 - **Nullability rule** — SQL Server standard allowing one NULL in unique constraint
 - **Alternate key** — candidate key column enforced through a unique constraint
 
@@ -368,7 +372,7 @@ A primary key is like an employee badge number that everyone must have. A unique
 
 **💻 Code**
 ```sql
--- ❌ Allowing multiple NULL values in standard unique constraint
+-- ❌ Standard UNIQUE constraint rejects multiple NULLs in SQL Server
 CREATE TABLE dbo.OldAccounts ( AccId INT UNIQUE );
 
 -- ✅ Filtered unique index allowing multiple NULL values
@@ -384,7 +388,7 @@ ON dbo.Accounts(AccId) WHERE AccId IS NOT NULL;
 **📊 Quick comparison**
 | Feature | Primary Key | Unique Key |
 | --- | --- | --- |
-| NULL values | Zero NULLs allowed | Strictly one NULL allowed |
+| NULL values | Zero NULLs allowed | At most one NULL allowed |
 | Count limit | Exactly one per table | Multiple per table |
 | Default index | Clustered index | Non-clustered index |
 | Foreign key | Targeted by foreign keys | Can be targeted too |
@@ -399,15 +403,15 @@ ANSI SQL standards allow multiple NULL values in unique constraints, but SQL Ser
 *Commonly asked at: Infosys, Wipro, Accenture, Wells Fargo*
 
 **⚡ One-line answer**
-**TRUNCATE** is a DDL command that deallocates entire pages with minimal logging and resets identity seeds.
+**TRUNCATE** is a DDL command that deallocates extents with allocation-only logging and resets identity seeds.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**TRUNCATE** is a DDL command executing **page extent deallocation**—freeing whole 64 KB storage blocks rather than deleting individual rows. This allows **minimal logging**, meaning the engine logs only page pointers instead of individual row data. Conversely, DELETE is a DML statement logging every deleted row and firing triggers without resetting the identity counter. DROP destroys both the table structure and data permanently. In my project, using TRUNCATE on bulk staging tables prevented transaction log bloat and finished in milliseconds.
+**TRUNCATE** is a DDL command executing **page extent deallocation**—freeing whole 64 KB extents rather than deleting individual rows. Instead of logging every row, the engine logs page and extent deallocations, keeping log overhead tiny while still supporting rollback inside a transaction. Conversely, DELETE is a DML statement logging every deleted row and firing triggers without resetting the identity counter. DROP removes the table schema and data permanently. On bulk staging tables, TRUNCATE avoided transaction log bloat and ran in milliseconds.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **TRUNCATE** — DDL command deallocating pages with minimal log overhead
+- ⭐ **TRUNCATE** — DDL command deallocating extents with allocation-only log overhead
 - ⭐ **Page extent deallocation** — freeing whole 64 KB storage extents at once
-- ⭐ **Minimal logging** — recording page pointer changes rather than full row data
+- ⭐ **Allocation-only logging** — recording page/extent deallocations rather than full row data
 - **Identity seed reset** — resetting auto-increment counters back to starting value
 - **Row-by-row logging** — writing every individual deleted record to transaction log
 - **DROP** — DDL command permanently deleting table schema and data
@@ -432,13 +436,13 @@ TRUNCATE TABLE dbo.StagingOrders;
 | Feature | DELETE | TRUNCATE | DROP |
 | --- | --- | --- | --- |
 | Operation type | DML statement | DDL statement | DDL statement |
-| Logging overhead | Full row-level logging | Minimal page deallocation | Minimal schema removal |
+| Logging overhead | Full row-level logging | Page/extent deallocation logging | Schema removal logging |
 | WHERE clause | Supported for filtering | Not supported | Not applicable |
 | Identity column | Retains current seed | Resets to initial seed | Object deleted |
 | Rollback ability | Yes inside transaction | Yes inside transaction | Yes inside transaction |
 
 **🔬 Under the hood (optional)**
-TRUNCATE deallocates extents by updating Index Allocation Map (IAM) and Page Free Space (PFS) pages, recording only page deallocation entries in the transaction log.
+TRUNCATE deallocates extents by updating allocation bitmaps (GAM, SGAM, IAM, and PFS pages), recording only page/extent deallocations in the transaction log (fully logged across all recovery models, including `FULL`).
 
 ---
 
@@ -543,7 +547,7 @@ END;
 | Primary use case | Auditing and cascading rules | Enabling writes on views |
 
 **🔬 Under the hood (optional)**
-Inserted and deleted pseudo-tables are backed by the version store or transaction log and reflect the row state changes for the batch statement.
+Inserted and deleted pseudo-tables are backed by the TempDB row version store (since SQL Server 2005) and reflect the row state changes for the batch statement.
 
 ---
 
@@ -724,7 +728,7 @@ WHERE OrderDate >= '2026-01-01' AND OrderDate < '2027-01-01';
 
 **⚠️ Likely follow-up**
 - **Q:** How do you make a leading wildcard search SARGable?
-- **A:** Standard indexes cannot seek leading wildcards. You can store a reversed column with a persisted computed index, or implement SQL Server Full-Text Search.
+- **A:** Standard indexes cannot seek leading wildcards. You can store a reversed column with an index on a persisted computed column, or implement SQL Server Full-Text Search.
 
 **📊 Quick comparison**
 | Predicate Form | Operator Used | SARGable | Performance |
@@ -848,7 +852,7 @@ If the memory grant for a Hash Match join is undersized, the hash table cannot f
 **Statistics** means metadata objects containing distribution histograms and density vectors that guide query optimization.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold, roughly the square root of 500 times table rows. In my project, scheduling nightly maintenance with full scans prevented stale statistics and stopped unexpected execution plan regressions.
+**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold—`MIN(500 + 0.20 * N, SQRT(1000 * N))` in SQL Server 2016+. Scheduling targeted stats updates prevented stale plans and stopped unexpected regressions.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Statistics** — metadata objects modeling column value distributions and densities
@@ -883,7 +887,7 @@ UPDATE STATISTICS dbo.Orders WITH FULLSCAN;
 | Impact on plan | Selectivity and seeks | GROUP BY memory grants | Eliminates estimation skew |
 
 **🔬 Under the hood (optional)**
-The threshold to trigger auto-update statistics on modern SQL Server is dynamic: roughly the square root of 500 multiplied by total table rows.
+The threshold to trigger auto-update statistics on modern SQL Server (compat level 130+) is dynamic: `MIN(500 + 0.20 * N, SQRT(1000 * N))` rows modified.
 
 ---
 
@@ -988,7 +992,8 @@ COMMIT TRANSACTION;
 | READ COMMITTED | Prevented | Allowed | Allowed |
 | REPEATABLE READ | Prevented | Prevented | Allowed |
 | SERIALIZABLE | Prevented | Prevented | Prevented |
-| SNAPSHOT (RCSI) | Prevented | Prevented | Prevented (in snapshot) |
+| READ COMMITTED (RCSI) | Prevented | Allowed (statement-level) | Allowed |
+| SNAPSHOT (SI) | Prevented | Prevented (txn-level; Error 3960 on write conflict) | Prevented |
 
 **🔬 Under the hood (optional)**
 SERIALIZABLE uses Key-Range Lock modes like RangeS-S and RangeS-U, locking both existing keys and the gap between keys in the B-Tree index.
@@ -1083,10 +1088,10 @@ END;
 **📊 Quick comparison**
 | Lock Mode | Allows S Reads | Allows X Writes | Compatibility |
 | --- | --- | --- | --- |
-| Shared (S) | Yes concurrent reads | No blocks writes | Compatible with S and U |
-| Update (U) | Yes allows reads | No blocks writes | Compatible with S only |
+| Shared (S) | Yes concurrent reads | No blocks writes | Compatible with S, IS, and U |
+| Update (U) | Yes allows reads | No blocks writes | Compatible with S and IS |
 | Exclusive (X) | No blocks all reads | No blocks writes | Incompatible with all |
-| Intent Exclusive (IX) | Yes at row level | Yes if different rows | Compatible with IX |
+| Intent Exclusive (IX) | Yes at row level | Yes if different rows | Compatible with IX, IS, IU |
 
 **🔬 Under the hood (optional)**
 SQL Server never escalates from row locks to page locks; it always escalates directly from row or page locks to a table-level lock (or partition lock if configured).
@@ -1099,7 +1104,7 @@ SQL Server never escalates from row locks to page locks; it always escalates dir
 
 ### Physical Page Architecture & The 8,060-Byte Boundary
 * **Physical Anatomy:**  
-  SQL Server stores all data inside fixed **8 KB (8,192 bytes)** blocks called **Pages**. Because 96 bytes are reserved for the page header and 2 bytes per row for the slot array, the maximum usable space for fixed-length columns is **8,060 bytes per page**.
+  SQL Server stores all data inside fixed **8 KB (8,192 bytes)** blocks called **Pages**. Because 96 bytes are reserved for the page header, **8,096 bytes** remain for data rows plus the 2-byte-per-row slot array—and **8,060 bytes** is the maximum in-row size of a **single row**.
 * **Page Header (96 bytes):** Holds page metadata: `m_pageId`, `m_type` (1 = Data page, 2 = Index page), `m_freeCnt` (available bytes), and `m_prevPage` / `m_nextPage` (pointers forming a doubly-linked list on leaf levels).
 * **Slot Array (Row Offset Array):** Grows backward from the very end of the page, storing 2-byte offsets pointing to the start of each row.
 * **Row-Overflow Mechanics:** Fixed-length columns must fit within 8,060 bytes. If variable-length columns (`VARCHAR`, `NVARCHAR`, `VARBINARY`) push a row beyond 8,060 bytes, SQL Server moves the largest column to a **Row-Overflow Data Page** and leaves a 24-byte pointer in the primary page.
@@ -1356,7 +1361,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    -- Senior Pattern: Keyset Paging provides constant O(1) page access times!
+    -- Senior Pattern: Keyset Paging provides logarithmic O(log N) B-Tree seek access times!
     SELECT TOP (@PageSize)
         OrderId, CustomerId, TotalAmount, Status, OrderDate
     FROM dbo.Orders

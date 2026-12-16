@@ -10,7 +10,7 @@
 ### Pages, Extents & Row Layout
 
 **🗣️ Spoken answer (30–45 seconds)**  
-  > "SQL Server stores all data inside fixed **8 KB (8,192 bytes)** blocks called **Pages**. Because 96 bytes are reserved for the page header and 2 bytes per row for the slot array, the maximum usable space for fixed-length columns is **8,060 bytes per page**. If variable columns push a row over 8,060 bytes, SQL Server moves the overflow data off-page, leaving a 24-byte pointer."
+  > "SQL Server stores all data inside fixed **8 KB (8,192 bytes)** blocks called **Pages**. Subtracting the 96-byte page header leaves **8,096 bytes** shared dynamically between data rows and the 2-byte-per-row slot array—while **8,060 bytes** is the maximum in-row size of a **single row**. If variable columns push a row over 8,060 bytes, SQL Server moves the overflow data off-page, leaving a 24-byte pointer."
 
 **🧠 Memory hook**  
   * Think of an 8 KB page like a single page in a hardbound office ledger.
@@ -21,7 +21,7 @@
 **🎯 Terms the interviewer listens for**
   * **8 KB Data Page (8,192 Bytes):** The fundamental physical I/O transfer and storage allocation block in SQL Server; all reads and writes happen in 8 KB page units between disk and the RAM Buffer Pool.
   * **96-Byte Page Header:** The fixed metadata block at byte offset 0 of every page containing `m_pageId`, object ID, `m_prevPage`/`m_nextPage` doubly-linked list pointers, free space offsets (`m_freeData`), and page type flags (e.g., 1 = Data, 2 = Index).
-  * **Usable Page Space (8,060 Bytes):** The maximum contiguous data payload per page (8,192 - 96 header - 36 system reserve = 8,060 bytes), establishing the hard physical limit for fixed-length column definitions on a single row.
+  * **Usable Page Space (8,096 Bytes) & Max Single Row (8,060 Bytes):** Subtracting the 96-byte page header from 8,192 bytes leaves **8,096 bytes** shared by data rows and the 2-byte-per-row slot array, while **8,060 bytes** is the hard in-row limit for a single row.
   * **Slot Array (Row Offset Array):** A reverse-ordered lookup array at the very bottom of each page allocating 2 bytes per row that stores byte offsets pointing to row starts, growing upward toward the data area.
   * **Extents (Uniform vs. Mixed):** The foundational space allocation block consisting of 8 contiguous 8 KB pages (64 KB total); *Uniform Extents* are exclusively owned by a single database object, whereas *Mixed Extents* can be shared by up to 8 distinct small objects.
   * **Row-Overflow Storage:** An off-row allocation mechanism where variable-length columns (`VARCHAR`, `NVARCHAR`, `VARBINARY`) exceeding the 8,060-byte row limit are moved to separate `ROW_OVERFLOW_DATA` allocation units, leaving a 24-byte pointer on the base page.
@@ -32,7 +32,7 @@
 flowchart TD
     subgraph Data Page - 8,192 Bytes
         H["Page Header (96 Bytes)<br>PageID, PrevPage, NextPage, FreeSpaceOffset, LSN"]
-        D["Data Rows Storage Area (~8,060 Bytes)<br>Variable-length and fixed-length data"]
+        D["Data Rows Storage Area (Shared inside 8,096 Bytes)<br>Max single in-row size: 8,060 Bytes"]
         F["Free Space Hole"]
         S["Row Offset Array (Slot Array)<br>Grows backward from the end of page (2 bytes per row)"]
     end
@@ -40,7 +40,7 @@ flowchart TD
 
 * **📌 How It Works Under The Hood (Key Points to Explain):**
   1. **Page Header (96 bytes):** Holds page metadata: `m_pageId`, `m_type` (1 = Data page, 2 = Index page), `m_freeCnt` (available bytes), and `m_prevPage` / `m_nextPage` (pointers forming a doubly-linked list on leaf levels).
-  2. **Usable Data Space & Slot Array:** Usable space is 8,192 - 96 - (2 * SlotCount) ≈ 8,060 bytes bytes. The slot array grows backwards from the very end of the page, storing 2-byte offsets pointing to the start of each row.
+  2. **Usable Data Space & Slot Array:** Usable space is `8,192 - 96 - (2 * SlotCount)` = `8,096 - 2 * SlotCount` bytes (while no single row may exceed 8,060 bytes in-row). The slot array grows backwards from the very end of the page, storing 2-byte offsets pointing to the start of each row.
   3. **Row-Overflow Mechanics:** Fixed-length columns must fit within 8,060 bytes. If variable-length columns (`VARCHAR`, `NVARCHAR`, `VARBINARY`) push a row beyond 8,060 bytes, SQL Server moves the largest column to a **Row-Overflow Data Page** and leaves a 24-byte pointer in the primary page.
   4. **LOB Pages:** Large Object columns (`VARCHAR(MAX)`, `NVARCHAR(MAX)`, `VARBINARY(MAX)`) exceeding 8,000 bytes are pushed to dedicated **LOB Pages**.
   5. **Extents (64 KB):** An Extent is a collection of **8 contiguous 8 KB pages** (64 KB total).
@@ -160,7 +160,7 @@ flowchart TD
     ); -- No Clustered Index!
 
     -- When background workers populate TrackingNumber, rows expand beyond original page capacity.
-    -- SQL Server leaves a 24-byte Forwarded Record pointer and moves the row to a distant page.
+    -- SQL Server leaves a 9-byte Forwarding Stub (1 status byte + 8-byte RID) and moves the row to a distant page.
     -- After 2,000,000 updates, scanning the queue for pending orders takes 14 seconds instead of 15ms!
     SELECT OrderReferenceId, CustomerId, Status 
     FROM dbo.OrderStagingQueue 
@@ -208,7 +208,7 @@ flowchart TD
   * **Key Lookup (Bookmark Lookup):** A scalar clustered index seek operation triggered for *every single qualifying row* returned by a non-clustered seek when requested projection columns are absent from the index.
   * **Covering Index:** A non-clustered index containing all the columns referenced in a query's `SELECT`, `WHERE`, `JOIN`, and `ORDER BY` clauses, satisfying the query directly from the index leaf without touching the base table.
   * **INCLUDE Clause (Leaf-Only Non-Key Columns):** Syntax allowing non-key columns to be appended strictly to the leaf level of a non-clustered index, bypassing the 1,700-byte / 32-column index key restriction and preventing B-Tree intermediate node bloat.
-  * **Index Tipping Point:** The optimizer internal selectivity threshold (typically 20% to 30% of total table rows) where the cumulative random I/O cost of Key Lookups exceeds the sequential I/O cost of a full table scan, causing the optimizer to abandon the index.
+  * **Index Tipping Point:** The optimizer selectivity threshold (roughly 25% to 33% of **table pages**, which is typically **~1% to 5% of rows** for narrow index lookups) where the cumulative random I/O cost of Key Lookups exceeds the sequential I/O cost of a full table scan, causing the optimizer to abandon the index.
 
 | Operation | Mechanics | Performance Characteristic |
 | :--- | :--- | :--- |
@@ -305,7 +305,7 @@ flowchart TD
 ### Case 2: Implicit Datatype Conversion (NVARCHAR vs. VARCHAR)
 
 **🗣️ Spoken answer (30–45 seconds)**  
-  "In SQL Server's data type precedence rules, `NVARCHAR` ranks higher than `VARCHAR`. If an indexed column is `VARCHAR` but the application passes an `NVARCHAR` parameter (the default in EF Core and ADO.NET strings), SQL Server converts the column values on every single row using `CONVERT_IMPLICIT`, destroying SARGability and triggering a full scan!"
+  "In SQL Server's data type precedence rules, `NVARCHAR` ranks higher than `VARCHAR`. Because the B-Tree is physically sorted by `VARCHAR` (code-page) bytes rather than UTF-16 `NVARCHAR` bytes, SQL Server injects `CONVERT_IMPLICIT` on every column value when a C# `NVARCHAR` parameter hits a `VARCHAR` column—destroying SARGability and forcing a scan!"
 
 * **💼 Concrete Real-World Production Example:**
   * **Scenario:** FinTech KYC validation endpoint verifying Indian PAN Card numbers (`PanCardNumber VARCHAR(10)`) against a 12,000,000 row `CustomerKYC` table. EF Core or Dapper passes a C# `string` parameter which defaults to `NVARCHAR(4000)`.
@@ -395,10 +395,10 @@ flowchart TD
   * **Cardinality Estimation (CE) Model:** The probabilistic mathematical algorithm SQL Server uses to estimate the number of rows that will be returned by each relational operator in an execution plan.
   * **Multi-Step Histogram:** A statistical distribution curve stored inside index metadata containing up to 200 steps with specific metrics: `RANGE_HI_KEY`, `EQ_ROWS` (exact matches), and `RANGE_ROWS` (rows between steps).
   * **Density Vector:** A statistical measurement (1 / number of distinct values) representing the average uniqueness of a column; used by the optimizer when parameter sniffing is suppressed or values fall outside histogram steps.
-  * **Plan Cache:** In-memory hash table in the Buffer Pool storing compiled execution plans; subsequent calls reuse cached plans matching the parameterized query signature.
+  * **Plan Cache:** Dedicated SQL Server memory clerk cache store (`CACHESTORE_SQLCP` / `CACHESTORE_OBJCP`, separate from the Buffer Pool data cache since SQL Server 2012) storing compiled execution plans for reuse.
   * **Plan Forcing (Query Store):** The administrative override using `sp_query_store_force_plan` to lock the Query Optimizer to a specific, proven execution plan ID, bypassing dynamic compilation heuristics.
   * **Query Hints (`OPTIMIZE FOR`, `RECOMPILE`):** T-SQL compiler directives: `OPTIMIZE FOR UNKNOWN` forces density-vector compilation; `OPTION (RECOMPILE)` bypasses the plan cache to recompile fresh on every execution; `OPTIMIZE FOR (@var = val)` pins compilation to a designated representative value.
-  * **Statistics Maintenance (`sp_updatestats` / `FULLSCAN`):** Proactive maintenance updating data distribution histograms; automatic updates trigger when 20% + 500 rows change (or square root of (1000 * N) in modern CE).
+  * **Statistics Maintenance (`sp_updatestats` / `FULLSCAN`):** Proactive maintenance updating data distribution histograms; automatic updates trigger at `MIN(500 + 0.20 * N, SQRT(1000 * N))` modifications (SQL Server 2016+ compat 130+ or TF 2371).
 
 ```mermaid
 sequenceDiagram
@@ -603,14 +603,14 @@ Intent Exclusive(IX) NO           NO            NO                YES           
 ### Lock Escalation Mechanics
 
 **🗣️ Spoken answer (30–45 seconds)**  
-  "When a single query acquires more than **5,000 locks** on a single table or partition (under memory pressure), SQL Server automatically escalates those fine-grained row locks into a single monolithic **Table Lock (`X` or `S`)**, freezing all other concurrent queries on that table."
+  "When a single T-SQL statement acquires ~**5,000 locks** or more on a single table or partition (or globally when lock memory pressure hits), SQL Server escalates those fine-grained row/page locks into a **Table Lock (`X` for writes or `S` for `REPEATABLE READ`/`SERIALIZABLE` reads)**—or a **Partition Lock** if `LOCK_ESCALATION = AUTO` is set."
 
 * **🧠 Easy Mental Model:** Like a librarian who sees one student checking out 5,000 books, and instead of scanning them individually, decides to padlock the entire library doors for an hour!
 
 **🎯 Terms the interviewer listens for**
-  * **Lock Escalation:** The automatic, single-statement conversion of thousands of fine-grained row or page locks into a single monolithic table-level lock (`X` or `S`) to reclaim lock manager memory.
-  * **Lock Escalation Threshold (5,000 Locks):** The engine trigger point where a single query acquiring ~5,000 locks on a single table index or partition initiates an escalation check.
-  * **Lock Manager Memory Footprint:** The internal memory allocation of 96 bytes per lock structure and 64 bytes per lock owner; unchecked fine-grained locks cause severe memory pool exhaustion.
+  * **Lock Escalation:** The automatic, single-statement conversion of thousands of fine-grained row or page locks into a single table-level (or partition-level) lock (`X` or `S`) to conserve lock manager memory.
+  * **Lock Escalation Threshold (5,000 Locks):** The engine trigger point where a single query acquiring ~5,000 locks on a single HoBt (heap, index, or partition) initiates an escalation check.
+  * **Lock Manager Memory Footprint:** Each lock block uses **64 bytes** and each lock owner uses **32 bytes** (**96 bytes total** per lock); unchecked fine-grained locks cause lock manager memory pressure.
   * **Partition-Level Escalation (`LOCK_ESCALATION = AUTO`):** SQL Server table setting allowing lock escalation to halt at the individual partition boundary rather than locking the entire monolithic table.
 
 * **💼 Concrete Real-World Production Example:**
@@ -621,7 +621,7 @@ Intent Exclusive(IX) NO           NO            NO                YES           
     DELETE FROM dbo.UserSessions 
     WHERE ExpiryDate < DATEADD(day, -30, GETUTCDATE());
     -- Deletes 350,000 expired rows in one statement.
-    -- Once row lock count hits ~5,000, SQL Server escalates to an Exclusive Table Lock (TABLOCKX).
+    -- Once row lock count hits ~5,000, SQL Server escalates to an Exclusive Table Lock (X on OBJECT).
     -- RESULT: All active user logins, password authentications, and session validations freeze for 90 seconds!
     ```
   * **✅ production-tested Senior Production Code (The Fix):**
@@ -799,11 +799,11 @@ flowchart TD
   * **✅ production-tested Senior Production Code (The Fix):**
     ```sql
     -- SENIOR ARCHITECTURE: Enable Read Committed Snapshot Isolation (RCSI)
-    -- Step 1: Pre-configure TempDB with 8 equal files on fast NVMe storage to absorb versioning writes
-    -- Step 2: Enable database-wide non-blocking statement-level snapshot reads:
-    ALTER DATABASE [TradingDb] 
-    SET READ_COMMITTED_SNAPSHOT ON 
-    WITH ROLLBACK IMMEDIATE;
+    -- Step 1: Pre-configure TempDB with equal files on fast NVMe storage (or enable ADR in SQL 2019+ for PVS)
+    -- Step 2: Enable database-wide statement-level snapshot reads (run in a maintenance window with NO_WAIT!):
+    ALTER DATABASE [TradingDb]
+    SET READ_COMMITTED_SNAPSHOT ON
+    WITH NO_WAIT; -- Avoid WITH ROLLBACK IMMEDIATE on live prod; it kills open transactions!
 
     -- RESULT:
     -- Readers do NOT acquire Shared (S) locks.
@@ -811,20 +811,20 @@ flowchart TD
     -- Writers update in-place with X locks immediately. Trade latency stays under 4ms!
     ```
   **🗣️ Production experience soundbite:**
-    > "For example, in our equity trading platform processing 4,000 orders/sec, heavy compliance risk reports under default Read Committed acquired Shared locks that blocked trade execution writes for up to 18 seconds. By enabling Read Committed Snapshot Isolation (RCSI) and provisioning 8 TempDB data files on NVMe storage to handle the 14-byte version store overhead, we eliminated reader-writer blocking entirely without changing a single line of application code."
+    > "For example, in a high-throughput order/trading database, compliance risk reports under default Read Committed acquired Shared locks that blocked write transactions for seconds. Enabling Read Committed Snapshot Isolation (RCSI) with 8 TempDB data files on NVMe eliminated reader-writer blocking—after auditing read-then-write flows that previously relied on `READ COMMITTED` blocking."
 
 ### Differences Between RCSI and Snapshot Isolation
 
 | Dimension | Read Committed Snapshot Isolation (RCSI) | Snapshot Isolation (SI) |
 | :--- | :--- | :--- |
 | **Activation** | Database-level default: `ALTER DATABASE [DB] SET READ_COMMITTED_SNAPSHOT ON;` | Database enabled + session requested: `SET TRANSACTION ISOLATION LEVEL SNAPSHOT;` |
-| **Code Changes** | **Zero application code changes required.** Implicitly replaces legacy locking `READ COMMITTED`. | Requires explicit session level setup in every connection. |
+| **Code Changes** | Implicitly replaces locking `READ COMMITTED` (still audit read-then-write logic!). | Requires explicit session level setup in every connection + retry logic. |
 | **Read Consistency Boundary** | **Statement-Level:** Readers see data committed at the instant the individual SQL statement started. | **Transaction-Level:** Readers see data committed at the instant the overall transaction started. |
-| **Write Conflicts** | Writers lock normally; no update conflict errors raised. | Throws **Update Conflict Error 3960** if another transaction modified the same row concurrently, aborting the transaction. |
+| **Write Conflicts** | Writers lock normally; no update conflict errors raised. | Throws **Update Conflict Error 3960** on concurrent row writes (requires app/EF retry logic). |
 
-### The TempDB Trade-Off: 14-Byte Overhead & Version Store Saturation
-1. **Physical Row Overhead:** SQL Server appends a **14-byte versioning pointer** to every modified row on the data page. If data pages are already near full capacity (low `FILLFACTOR`), adding 14 bytes can force unexpected **Page Splits**, fragmenting indexes.
-2. **TempDB I/O Saturation:** Every updated row's prior image is copied into the `tempdb` Version Store. If `tempdb` is not hosted on high-IOPS NVMe storage with multiple data files (1 per CPU core up to 8), the Version Store will suffer high latch contention (`PAGELATCH_UP` / `PAGELATCH_EX`).
+### The TempDB Trade-Off: 14-Byte Overhead, Long Transactions & ADR
+1. **Physical Row Overhead:** SQL Server appends a **14-byte versioning pointer** to every modified row on the data page. If data pages are already near full capacity (**high `FILLFACTOR`**, e.g., 95–100%), adding 14 bytes forces immediate **Page Splits**.
+2. **TempDB I/O & Long-Txn Bloat:** Prior row images live in the `tempdb` Version Store (until SQL Server 2019+ **Accelerated Database Recovery / ADR**, which moves versions to the user DB's Persisted Version Store). One long uncommitted query prevents Version Store cleanup across the database, so host `tempdb` on NVMe with up to 8 equal files to avoid `PAGELATCH_UP` contention.
 
 ---
 
@@ -880,18 +880,22 @@ flowchart TD
 * **💼 Concrete Real-World Production Example:**
   * **Scenario:** At 9:15 AM market open, 350 API threads are stuck waiting, and the payment gateway returns 504 Gateway Timeouts.
   * **❌ Bad Junior Approach:** Killing random SPIDs in SSMS Activity Monitor, accidentally aborting innocent child victim threads while the root blocker continues holding an exclusive lock!
-  * **✅ Senior Production Query:** Querying `sys.dm_exec_requests` to trace the root head-of-chain blocker (`blocking_session_id = 0` while blocking others):
+  * **✅ Senior Production Query:** Querying `sys.dm_exec_sessions` and `sys.dm_exec_requests` to trace both blocked chains and idle root blockers (`blocking_session_id = 0` while blocking others):
     ```sql
-    SELECT 
-        r.session_id AS [Blocked_Session_Id],
-        r.blocking_session_id AS [Blocking_Session_Id],
+    -- Trace head blockers (including idle sessions holding open transactions) + blocked waiters
+    SELECT
+        s.session_id,
+        ISNULL(r.blocking_session_id, 0) AS [Blocking_Session_Id],
+        CASE WHEN r.blocking_session_id = 0 OR r.blocking_session_id IS NULL THEN 'HEAD BLOCKER' ELSE 'BLOCKED' END AS [Role],
         r.wait_type AS [Wait_Type],
         r.wait_time AS [Wait_Time_MS],
-        r.wait_resource AS [Wait_Resource],
-        st.text AS [Blocked_SQL_Text]
-    FROM sys.dm_exec_requests r
-    CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) st
-    WHERE r.blocking_session_id <> 0;
+        st.text AS [SQL_Text]
+    FROM sys.dm_exec_sessions s
+    LEFT JOIN sys.dm_exec_requests r ON s.session_id = r.session_id
+    LEFT JOIN sys.dm_exec_connections c ON s.session_id = c.session_id
+    OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) st
+    WHERE ISNULL(r.blocking_session_id, 0) <> 0
+       OR s.session_id IN (SELECT blocking_session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0);
     ```
   **🗣️ Production experience soundbite:**
     > "For example, during an exchange open outage where 350 sessions hung, querying `sys.dm_exec_requests` revealed that SPID 72 had an open uncommitted transaction from an ETL script running an unindexed `UPDATE` on `CustomerAccounts`, holding an Exclusive table lock. We identified the root blocker in 30 seconds and killed SPID 72, clearing the entire 350-session queue instantly."
@@ -993,7 +997,7 @@ A **PAGELATCH** wait means thread synchronization for an in-memory page that is 
 - **Wait statistics** — server metrics diagnosing thread execution bottlenecks and delays
 
 **🧠 Memory hook**
-PAGELATCH is waiting for a coworker to finish reading a sheet on the desk. PAGEIOLATCH is waiting for someone to bring the file from the basement archive.
+Look at the two extra letters **`IO`**: `PAGE`**`IO`**`LATCH` = waiting on **Disk I/O** (fetching a file from the basement archive because the 8 KB page isn't in RAM yet). `PAGELATCH` (no `IO`) = page is **already on the desk in RAM**, and coworkers are elbowing each other to edit the same sheet.
 
 **💻 Code**
 ```sql
@@ -1068,7 +1072,7 @@ CREATE TABLE dbo.GoodTable (
 | INT IDENTITY | Sequential append | Zero mid-page splits | Compact 4-byte key |
 
 **🔬 Under the hood (optional)**
-Sequential GUIDs are generated based on the network card MAC address and timestamp. They prevent splits until the SQL Server service restarts and creates a new baseline.
+Sequential GUIDs are generated from the network card MAC address and timestamp via Windows' `UuidCreateSequential`. They prevent splits until the **Windows OS** restarts and creates a new baseline.
 
 ---
 
@@ -1315,7 +1319,7 @@ CONVERT_IMPLICIT warnings appear in execution plans when precedence rules force 
 **Statistics** means metadata objects containing distribution histograms and density vectors that guide query optimization.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold, roughly the square root of 500 times table rows. In my project, scheduling nightly maintenance with full scans prevented stale statistics and stopped unexpected execution plan regressions.
+**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold—`MIN(500 + 0.20 * N, SQRT(1000 * N))` in SQL Server 2016+. Scheduling targeted stats updates prevented stale plans and stopped unexpected regressions.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Statistics** — metadata objects modeling column value distributions and densities
@@ -1350,7 +1354,7 @@ UPDATE STATISTICS dbo.Transactions WITH FULLSCAN;
 | Accuracy | Approximation on large tables | Exact histogram distribution |
 
 **🔬 Under the hood (optional)**
-Since SQL Server 2016, the threshold to trigger auto-update statistics is dynamic: roughly the square root of 500 times total table rows.
+Since SQL Server 2016 (compat level 130+), the threshold to trigger auto-update statistics is dynamic: `MIN(500 + 0.20 * N, SQRT(1000 * N))` rows modified.
 
 ---
 
@@ -1420,7 +1424,7 @@ The **FORCESEEK** table hint instructs the optimizer to access rows via an index
 - **Plan cache regression** — sudden optimizer degradation to inefficient table scans
 
 **🧠 Memory hook**
-FORCESEEK is like an executive direct order telling a courier to use the expressway, even if the GPS stubbornly insists on taking local side streets.
+FORCESEEK is like an executive order telling a courier to take the expressway even if the GPS prefers side streets—and if no expressway (matching index) exists, the courier refuses to move (**Error 8622**).
 
 **💻 Code**
 ```sql
@@ -1461,7 +1465,7 @@ FORCESEEK can optionally specify the target index and key columns to seek on: WI
 - ⭐ **SNAPSHOT isolation** — optimistic isolation serving committed row versions from TempDB
 - ⭐ **Optimistic row versioning** — serving snapshot reads from version store without locks
 - ⭐ **Key-range locking** — pessimistic locks on key intervals preventing phantom inserts
-- **TempDB version store** — 14-byte pointer storage maintaining previous committed row versions
+- **TempDB version store** — TempDB storage holding prior committed row versions (referenced by a 14-byte pointer on each modified row)
 - **Update conflict** — Error 3960 thrown when concurrent snapshot writes collide
 - **SERIALIZABLE** — highest pessimistic isolation level eliminating phantom reads
 
@@ -1837,15 +1841,15 @@ Joining sys.dm_exec_query_stats with sys.dm_exec_sql_text using cross apply reso
 *Commonly asked at: Amazon, Barclays, Cognizant, Infosys*
 
 **⚡ One-line answer**
-**REBUILD** means dropping and recreating an entire index from scratch with full statistics updates and fill factor reapplication.
+**REBUILD** means recreating an index B-tree structure, updating that index's statistics, and reapplying the fill factor.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **index rebuild** means dropping and recreating the B-tree structure from scratch, removing all fragmentation, reapplying the configured fill factor, and triggering an **automatic statistics update** with full scan equivalents. In contrast, an **index reorganize** performs in-place compaction, meaning defragmenting leaf pages in-place without taking heavy locks, updating statistics, or reapplying fill factors. In my project, we automate maintenance by reorganizing indexes with fragmentation between five and thirty percent, and scheduling offline or online rebuilds only when fragmentation exceeds thirty percent.
+An **index rebuild** recreates the B-tree structure, removes fragmentation, reapplies the configured fill factor, and refreshes **that index's statistics** with full-scan equivalence (while leaving standalone column statistics untouched). In contrast, an **index reorganize** performs in-place leaf-page compaction online without heavy locks, stats updates, or fill factor reapplication. In automated maintenance, we reorganize indexes at 5–30% fragmentation and rebuild only above 30%.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Index rebuild** — dropping and recreating entire B-tree structure from scratch
+- ⭐ **Index rebuild** — recreating the B-tree structure and refreshing that index's statistics
 - ⭐ **Index reorganize** — defragmenting and compacting leaf pages in-place online
-- ⭐ **Automatic statistics update** — statistics refresh triggered automatically during an index rebuild
+- ⭐ **Index statistics update** — stats refresh triggered on the rebuilt index (non-partitioned rebuild)
 - **In-place compaction** — reordering and packing leaf pages without rebuilding B-tree
 - **Online operation** — rebuilding indexes while permitting concurrent read and write operations
 - **Index fill factor** — page headroom reapplied during rebuilds to avoid splits
@@ -1962,7 +1966,7 @@ OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140'));
 
 **⚠️ Likely follow-up**
 - **Q:** What database setting enables Adaptive Joins?
-- **A:** The database compatibility level must be set to 140 (SQL Server 2017) or higher, with batch mode enabled or row-store adaptive joins enabled in SQL Server 2019.
+- **A:** Batch Mode Adaptive Joins require compatibility level 140 (SQL Server 2017) with a **Columnstore index**, or compatibility level 150 (SQL Server 2019+) for **Batch Mode on Rowstore** without a Columnstore index.
 
 **📊 Quick comparison**
 | Execution Phase | Small Row Input | Large Row Input |
@@ -2032,7 +2036,7 @@ A transaction log truncates only at VLF boundaries. If the active LSN sits in a 
 **Temporary table** means a physical table created in TempDB with statistics, indexes, and parallel execution support.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** is a non-persisted syntactic view that expands inline into the main query without statistics. A **table variable** is a lightweight table structure residing in TempDB that lacks distribution statistics, causing the optimizer to estimate a default single-row cardinality. In contrast, a **temporary table** means a physical table created in TempDB supporting full column statistics, secondary indexes, and parallel execution plans. In my project, replacing large recursive CTEs with indexed temporary tables cut batch execution from minutes to seconds.
+A **CTE** is a non-persisted query expression that expands inline each time it is referenced without its own statistics. A **table variable** is a lightweight TempDB structure lacking distribution statistics (so the optimizer estimates 1 row unless deferred compilation applies), and notably it does not roll back on `ROLLBACK TRANSACTION`. In contrast, a **temporary table** is a physical TempDB table supporting column statistics, secondary indexes, and full transaction rollback. Replacing multi-referenced CTEs with indexed temp tables fixed several slow batch plans.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Temporary table** — physical TempDB table with full column statistics and indexes
@@ -2063,9 +2067,9 @@ SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000;
 **📊 Quick comparison**
 | Feature | CTE | Table Variable | Temp Table |
 | --- | --- | --- | --- |
-| Storage location | None unpersisted query | TempDB and memory cache | TempDB physical pages |
+| Storage location | None (inline query expression) | TempDB pages (Buffer Pool) | TempDB pages (Buffer Pool) |
 | Statistics | Inherits from base tables | Zero column statistics | Full column statistics |
-| Secondary indexes | Not supported | Only PRIMARY / UNIQUE | Fully supported |
+| Secondary indexes | Not supported | Inline `INDEX` (SQL 2014+); no `CREATE INDEX` | Fully supported |
 | Scope lifetime | Single SQL statement | Current batch or procedure | Current session or proc |
 | Ideal data size | Inline query readability | Under 100 rows | Thousands to millions |
 
@@ -2129,7 +2133,7 @@ SQL Server query optimization proceeds through stages: Heuristic simplification,
 ### Scenario: Paged Order History Lookup with Dynamic Filtering
 
 **🗣️ Spoken answer (30–45 seconds)**  
-  > "When designing high-concurrency paged APIs over multi-million row tables, never combine `SELECT *` with non-SARGable wrappers like `YEAR(Date)` or parameter-sniffing traps like `(@Param IS NULL OR Column = @Param)`. Create a composite covering index with `INCLUDE`, use strict half-open range checks, enforce pagination ceilings, and use `OPTION (RECOMPILE)` to eliminate dead-code branches."
+  > "When designing high-concurrency paged APIs over multi-million row tables, never combine `SELECT *` with non-SARGable wrappers like `YEAR(Date)` or parameter-sniffing traps like `(@Param IS NULL OR Column = @Param)`. Create a composite covering index with `INCLUDE`, use half-open range checks, enforce pagination ceilings, and prefer keyset pagination—reserving `OPTION (RECOMPILE)` for infrequent reporting queries rather than 5,000 RPS OLTP endpoints."
 
 **🧠 Memory hook**  
   * Like building a fast-track express checkout line: instead of dragging the customer's entire lifetime shopping history into the aisle and guessing which year they mean, you ask for an exact date boundary and hand them a pre-printed receipt with only the 50 items requested!
@@ -2196,7 +2200,8 @@ SQL Server query optimization proceeds through stages: Heuristic simplification,
         IF @PageSize > 100 SET @PageSize = 100;
         DECLARE @Offset INT = (@PageNumber - 1) * @PageSize;
 
-        -- Compile-time safe parameterized execution avoiding parameter sniffing skew
+        -- Note: For 5,000 RPS OLTP, use dynamic SQL with sp_executesql (cached plans) or keyset paging;
+        -- reserve OPTION (RECOMPILE) for infrequent complex search/reporting queries!
         SELECT 
             o.OrderId,
             o.CustomerId,
@@ -2210,11 +2215,10 @@ SQL Server query optimization proceeds through stages: Heuristic simplification,
           AND (@FromDate IS NULL OR o.OrderDate >= @FromDate)
           AND (@ToDate IS NULL OR o.OrderDate < @ToDate)
           AND (@Status IS NULL OR o.Status = @Status)
-        ORDER BY o.CustomerId ASC, o.OrderDate DESC
+        ORDER BY o.CustomerId ASC, o.OrderDate DESC, o.OrderId DESC -- Unique tie-breaker prevents duplicate/skipped rows
         OFFSET @Offset ROWS
-        FETCH NEXT @PageSize ROWS ONLY
-        OPTION (RECOMPILE); -- Lightweight recompile strips null branch conditions cleanly!
+        FETCH NEXT @PageSize ROWS ONLY;
     END;
     ```
   **🗣️ Production experience soundbite:**
-    > "For example, in our customer order history endpoint across 15M rows, a legacy procedure used `SELECT *`, `YEAR(OrderDate)`, and `(@Status IS NULL OR Status = @Status)`, which triggered full table scans and took 3.8 seconds. We created a composite covering index on `(CustomerId, OrderDate DESC)` with `INCLUDE (Status, TotalAmount, Currency)` and parameterized SARGable boundaries with `OPTION (RECOMPILE)`, cutting response time from 3.8 seconds to 4 milliseconds."
+    > "For example, in our customer order history endpoint, a legacy proc used `SELECT *`, `YEAR(OrderDate)`, and `(@Status IS NULL OR Status = @Status)`, triggering table scans. We added a covering index on `(CustomerId, OrderDate DESC)` with `INCLUDE (Status, TotalAmount, Currency)`, fixed the date predicates to SARGable half-open ranges, and added an `OrderId` tie-breaker for stable pagination—bringing query time from seconds down to single-digit milliseconds."

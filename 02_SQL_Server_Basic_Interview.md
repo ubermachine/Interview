@@ -59,10 +59,10 @@
 *Commonly asked at: TCS, Infosys, Cognizant, Barclays*
 
 **⚡ One-line answer**
-**Clustered index** means the table's physical row order stored as a B-tree, one per table.
+**Clustered index** defines the table's physical row order stored as a B-tree, one per table.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **clustered index** means the table's physical row order stored directly on disk as a B-tree leaf level. A **non-clustered index** is a separate pointer structure holding sorted keys that reference the underlying rows. Each table can have only one clustered index because rows can be physically sorted only once. In my project, we cluster on a sequential identity to prevent page splits and add non-clustered indexes with a **covering index**—an index storing all requested columns—to eliminate key lookups completely.
+A **clustered index** defines the table's physical row order directly at the B-tree leaf level. A **non-clustered index** is a separate B-tree storing sorted keys and pointers back to the base rows. A table can have only one clustered index because rows can be physically sorted in only one order. On high-write tables, clustering on a sequential identity avoids page splits, and adding a **covering index**—an index containing all queried columns—eliminates key lookups.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Clustered index** — table's physical row order stored as a B-tree
@@ -110,7 +110,7 @@ Leaf pages in a clustered index are linked by a doubly-linked list. Non-clustere
 **DENSE_RANK** is a window function assigning sequential ranks without skipping numbers when duplicate values occur.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** is a named temporary result set providing clean query readability. Inside the CTE, **DENSE_RANK** is a **window function**—a calculation performed across related rows—that assigns consecutive rank numbers without gaps for tied salaries. Unlike RANK, which skips numbers after duplicate values, DENSE_RANK guarantees predictable sequential ordering. In my project, filtering WHERE Rnk = 2 on the CTE reliably isolates the second highest salary even when multiple employees share identical top pay.
+A **CTE** is a named temporary result set that keeps multi-step queries readable. Inside the CTE, **DENSE_RANK** is a **window function** that computes ranks across rows without skipping numbers on ties. Unlike RANK, which leaves gaps after duplicate salaries, DENSE_RANK keeps the sequence continuous. Filtering `WHERE Rnk = 2` reliably returns the second highest salary even when multiple employees tie for top pay.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **DENSE_RANK** — window function assigning consecutive ranks without gap numbers
@@ -133,12 +133,12 @@ WITH RankedSalaries AS (
     SELECT Salary, DENSE_RANK() OVER (ORDER BY Salary DESC) AS Rnk
     FROM dbo.Employees
 )
-SELECT Salary FROM RankedSalaries WHERE Rnk = 2;
+SELECT DISTINCT Salary FROM RankedSalaries WHERE Rnk = 2;
 ```
 
 **⚠️ Likely follow-up**
-- **Q:** How does OFFSET-FETCH compare for finding the Nth highest salary?
-- **A:** OFFSET 1 ROWS FETCH NEXT 1 ROWS ONLY works if you select DISTINCT Salary, but DENSE_RANK is preferred because it can return full employee rows alongside the salary.
+- **Q:** How do you find the second highest salary without a CTE or window function, and how does OFFSET-FETCH compare?
+- **A:** Without window functions, use a correlated or scalar subquery: `SELECT MAX(Salary) FROM dbo.Employees WHERE Salary < (SELECT MAX(Salary) FROM dbo.Employees);`. `OFFSET 1 ROWS FETCH NEXT 1 ROWS ONLY` also works if you `SELECT DISTINCT Salary`, while `DENSE_RANK` is preferred for any Nth salary or when returning full employee rows.
 
 **📊 Quick comparison**
 | Approach | Handles Ties | Scales to Nth | Complexity |
@@ -160,7 +160,7 @@ DENSE_RANK evaluates over the window specification using a Segment and Sequence 
 **TRUNCATE** is a DDL command that deallocates entire pages with minimal logging and resets identity seeds.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**TRUNCATE** is a DDL command executing **page extent deallocation**—freeing whole 64 KB storage blocks rather than deleting individual rows. This allows **minimal logging**, meaning the engine logs only page pointers instead of individual row data. Conversely, DELETE is a DML statement logging every deleted row and firing triggers without resetting the identity counter. DROP destroys both the table structure and data permanently. In my project, using TRUNCATE on bulk staging tables prevented transaction log bloat and finished in milliseconds.
+**TRUNCATE** is a DDL command that removes all rows by deallocating the table's data pages and extents rather than deleting row by row. Because it uses **minimal logging**, SQL Server records only the page and extent deallocations in the transaction log instead of individual row data. Unlike DELETE, TRUNCATE does not fire DML triggers and resets the identity seed. DROP removes the table data, schema, and permissions permanently. On nightly staging loads, switching from DELETE to TRUNCATE kept transaction log growth minimal and cleared tables in milliseconds.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **TRUNCATE** — DDL command deallocating pages with minimal log overhead
@@ -190,13 +190,13 @@ TRUNCATE TABLE dbo.StagingOrders;
 | Feature | DELETE | TRUNCATE | DROP |
 | --- | --- | --- | --- |
 | Operation type | DML statement | DDL statement | DDL statement |
-| Logging overhead | Full row-level logging | Minimal page deallocation | Minimal schema removal |
+| Logging overhead | Full row-level logging | Minimal page/extent deallocation | Minimal schema removal |
 | WHERE clause | Supported for filtering | Not supported | Not applicable |
 | Identity column | Retains current seed | Resets to initial seed | Object deleted |
 | Rollback ability | Yes inside transaction | Yes inside transaction | Yes inside transaction |
 
 **🔬 Under the hood (optional)**
-TRUNCATE deallocates extents by updating Index Allocation Map (IAM) and Page Free Space (PFS) pages, recording only page deallocation entries in the transaction log.
+TRUNCATE deallocates extents by updating Allocation Map pages (GAM, SGAM, IAM, and PFS), logging those deallocations so it remains rollbackable, though it does not fire DML triggers and is blocked if another table has a foreign key referencing it.
 
 ---
 
@@ -207,7 +207,7 @@ TRUNCATE deallocates extents by updating Index Allocation Map (IAM) and Page Fre
 **UNION ALL** is a set operator that concatenates result sets directly without sorting or duplicate removal.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**UNION ALL** is a **set operator**—a command combining query result sets—that concatenates streams directly without sorting or filtering duplicates. In contrast, UNION executes an expensive **distinct sort**—an execution plan operator ordering rows to purge duplicate records. If query workspace memory runs out, that sort causes a **TempDB spill**, meaning intermediate sort rows overflow to disk storage. In my project, replacing UNION with UNION ALL on pre-filtered streams eliminated sort spills and cut execution latency from twelve seconds to under one second.
+**UNION ALL** is a **set operator** that appends query result sets directly without sorting or removing duplicates. In contrast, UNION runs a **distinct sort** or hash aggregate to purge duplicate rows. If the query's memory grant is too small for that deduplication step, intermediate rows cause a **TempDB spill** onto disk. On reporting queries whose sources are already disjoint, switching from UNION to UNION ALL avoids sort spills and unnecessary memory grants.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **UNION ALL** — set operator combining result sets without deduplication sorting
@@ -258,7 +258,7 @@ UNION uses either a Sort (Distinct Sort) or Aggregate (Hash Aggregate) physical 
 **Primary Key** is an entity integrity constraint that uniquely identifies rows and strictly rejects all NULLs.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Primary Key** is an **entity integrity** constraint—a rule ensuring every table record has a distinct non-null identity. By default, SQL Server automatically creates a **clustered index** on the primary key column to physically order rows. In contrast, a unique key enforces column uniqueness while permitting exactly one NULL value across the entire column. A table allows only one primary key but multiple unique keys. In my project, we place unique keys on user emails and alternate business identifiers.
+A **Primary Key** enforces **entity integrity**, ensuring every row has a unique non-null identifier. By default, SQL Server creates a **clustered index** on the primary key unless one already exists. A unique key also enforces column uniqueness, but allows at most one NULL value in SQL Server. While a table can have only one primary key, it can have multiple unique keys for alternate identifiers such as user emails or PAN numbers.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Primary Key** — constraint uniquely identifying rows while rejecting all NULL values
@@ -273,7 +273,7 @@ A primary key is like an employee badge number that everyone must have. A unique
 
 **💻 Code**
 ```sql
--- ❌ Allowing multiple NULL values in standard unique constraint
+-- ❌ Standard UNIQUE constraint rejects multiple NULLs (allows at most one NULL)
 CREATE TABLE dbo.OldAccounts ( AccId INT UNIQUE );
 
 -- ✅ Filtered unique index allowing multiple NULL values
@@ -289,14 +289,14 @@ ON dbo.Accounts(AccId) WHERE AccId IS NOT NULL;
 **📊 Quick comparison**
 | Feature | Primary Key | Unique Key |
 | --- | --- | --- |
-| NULL values | Zero NULLs allowed | Strictly one NULL allowed |
+| NULL values | Zero NULLs allowed | At most one NULL allowed |
 | Count limit | Exactly one per table | Multiple per table |
 | Default index | Clustered index | Non-clustered index |
 | Foreign key | Targeted by foreign keys | Can be targeted too |
 | Purpose | Core record identity | Enforces alternate uniqueness |
 
 **🔬 Under the hood (optional)**
-ANSI SQL standards allow multiple NULL values in unique constraints, but SQL Server implements the single-NULL interpretation. Filtered unique indexes provide standard behavior.
+ANSI SQL allows multiple NULL values in unique constraints, whereas SQL Server enforces the single-NULL rule (at most one NULL). Filtered unique indexes (`WHERE Col IS NOT NULL`) provide multi-NULL behavior.
 
 ---
 
@@ -304,13 +304,13 @@ ANSI SQL standards allow multiple NULL values in unique constraints, but SQL Ser
 *Commonly asked at: TCS, Accenture, HCL, LTIMindtree*
 
 **⚡ One-line answer**
-**Stored procedure** is a precompiled procedural block that can modify data, manage transactions, and return multiple results.
+**Stored procedure** is a reusable T-SQL routine whose execution plan compiles on first execution and is cached, and which can modify data and manage transactions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **stored procedure** is a precompiled procedural routine that can execute DML statements and manage transactions with BEGIN and COMMIT. In contrast, a user-defined function computes values and must be strictly **side-effect-free**, meaning it cannot modify database tables or alter session state. Scalar functions often cause RBAR—row-by-row iteration that blocks parallelism. To avoid this, we use an **inline Table-Valued Function (iTVF)**, which is a set-based UDF the optimizer inlines directly into the calling execution plan without iterative row penalties.
+A **stored procedure** is a T-SQL routine that compiles on **first execution**, caches its execution plan, and can run DML statements and manage transactions with BEGIN and COMMIT. (Only In-Memory OLTP procedures with `WITH NATIVE_COMPILATION` are truly precompiled to native machine code.) In contrast, a user-defined function computes values and must remain **side-effect-free**, meaning it cannot modify table data or session state. Scalar UDFs often cause row-by-row execution (RBAR) and block parallelism, so an **inline Table-Valued Function (iTVF)** is preferred because the optimizer expands it directly into the calling plan.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Stored procedure** — precompiled procedural block modifying data and controlling transactions
+- ⭐ **Stored procedure** — procedural block compiled on first execution, able to modify data and transactions
 - ⭐ **Side-effect-free** — relational rule preventing functions from modifying table state
 - ⭐ **Inline Table-Valued Function (iTVF)** — set-based UDF the optimizer inlines into outer query
 - **RBAR** — row by agonizing row iterative execution pattern
@@ -342,7 +342,7 @@ RETURNS TABLE AS RETURN (SELECT (@Amt * 0.10) AS Discount);
 | Transactions | Can manage transactions | Transactions prohibited |
 | Usage in SELECT | Cannot be queried directly | Can be joined directly |
 | Return values | Status code or result sets | Single scalar or table |
-| Determinism | Procedural execution | Can be non-deterministic |
+| Non-deterministic ops | Allows all (e.g., NEWID, RAND) | Blocks NEWID() and RAND() |
 
 **🔬 Under the hood (optional)**
 Scalar UDFs historically forced row-by-row iteration (RBAR) and blocked parallelism. SQL Server 2019 introduced Scalar UDF Inlining to translate scalar functions into relational subqueries.
@@ -353,10 +353,10 @@ Scalar UDFs historically forced row-by-row iteration (RBAR) and blocked parallel
 *Commonly asked at: Microsoft, Amazon, TCS, Infosys*
 
 **⚡ One-line answer**
-**Three-valued logic** means SQL Server evaluates NULL comparisons to UNKNOWN, so NULL values never join with each other.
+**Three-valued logic** evaluates comparisons involving NULL as UNKNOWN, so NULL values never join with each other.
 
 **🗣️ Spoken answer (30–45 seconds)**
-In SQL Server, joins evaluate **relational equality predicate**—matching criteria connecting related column values between tables. Joins adhere to **three-valued logic**, meaning any comparison involving NULL yields UNKNOWN rather than TRUE or FALSE. Because of this, NULL never equals NULL, and missing values fail join conditions unless handled explicitly. An **outer join** is a query operation that preserves unmatched rows by supplying NULL for missing attributes. In my project, using COALESCE in join logic prevented dropped financial records when foreign keys contained nulls.
+In SQL Server, joins evaluate **a relational equality predicate** matching column values between tables. Because SQL adheres to **three-valued logic**, any comparison involving NULL yields UNKNOWN rather than TRUE or FALSE. As a result, NULL never equals NULL in `a.Code = b.Code`. An **outer join** preserves unmatched rows by supplying NULL for missing columns. On reconciliation queries with nullable business keys, using an explicit NULL check (or `IS NOT DISTINCT FROM` in SQL Server 2022+) avoided silently dropping valid rows.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Three-valued logic** — boolean evaluation where NULL comparisons yield UNKNOWN status
@@ -375,9 +375,10 @@ Joining on NULL is like matching two envelopes with missing addresses. The post 
 SELECT a.AccId, b.Status FROM dbo.TableA a 
 INNER JOIN dbo.TableB b ON a.Code = b.Code;
 
--- ✅ Explicit handling ensures matching for missing codes
+-- ✅ Explicit NULL handling (SQL 2022+: ON a.Code IS NOT DISTINCT FROM b.Code)
 SELECT a.AccId, b.Status FROM dbo.TableA a 
-INNER JOIN dbo.TableB b ON ISNULL(a.Code, '') = ISNULL(b.Code, '');
+INNER JOIN dbo.TableB b 
+    ON a.Code = b.Code OR (a.Code IS NULL AND b.Code IS NULL);
 ```
 
 **⚠️ Likely follow-up**
@@ -405,7 +406,7 @@ SQL Server join evaluation adheres to ANSI SQL-92 standards. When ANSI_NULLS is 
 **ROW_NUMBER** is a window function assigning sequential integers to rows partitioned by duplicate business keys.
 
 **🗣️ Spoken answer (30–45 seconds)**
-We use **ROW_NUMBER**, which is a **window function**—a calculation evaluated across related row subsets—to rank records. Using **PARTITION BY**, meaning dividing the result set into distinct groups per business key, we number duplicates sequentially by ID. We wrap this query in a common table expression and issue a DELETE targeting records where row number exceeds one. In my project, executing this pattern in chunked batches avoided transaction log exhaustion while safely preserving the primary surviving record of each duplicate group.
+We use **ROW_NUMBER**, a **window function** that assigns a sequential integer to each row. With **PARTITION BY**, we group rows by the duplicate business key and order them by ID to keep the earliest record. Wrapping that query in a CTE lets us delete every row where the row number is greater than 1. On large cleanup jobs, running that delete in small batches keeps the transaction log from growing unexpectedly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ROW_NUMBER** — window function assigning sequential incrementing numbers to rows
@@ -456,7 +457,7 @@ A CTE update or delete operates directly on the underlying base table. The optim
 **ACID** means atomicity, consistency, isolation, and durability, guaranteeing reliability for all database transactions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**ACID** guarantees transactional integrity across relational databases. **Atomicity** means an all-or-nothing guarantee where all operations succeed or the entire transaction rolls back. Consistency maintains schema rules and constraints. An **isolation level** controls how much concurrent transactions see of each other's uncommitted modifications. **Write-ahead logging** is a durability mechanism where transaction log records flush to disk before dirty data pages commit to storage. In my project, wrapping account debits and credits in atomic transactions prevented partial transfers during sudden network crashes.
+**ACID** guarantees transactional integrity across relational databases. **Atomicity** is an all-or-nothing guarantee where every statement succeeds or the entire transaction rolls back. Consistency enforces schema rules and constraints. An **isolation level** controls what concurrent transactions can see of each other's changes. **Write-ahead logging** ensures durability by flushing transaction log records to disk before dirty data pages are written. In payment workflows, wrapping debit and credit updates in atomic transactions prevents partial transfers if a connection drops mid-operation.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **ACID** — transactional guarantees of atomicity, consistency, isolation, and durability
@@ -511,7 +512,7 @@ SQL Server ensures durability by forcing synchronous flushes of the log buffer t
 **Normalization** is the systematic decomposition of database tables to eliminate redundancy and prevent update anomalies.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Normalization** organizes relational schemas to eliminate redundancy. **1NF** means atomic attributes without repeating groups or arrays. **2NF** means eliminating partial dependency, ensuring non-key attributes depend on the entire composite primary key. **3NF** means eliminating transitive dependency, where non-key columns must not depend on other non-key columns. Boyce-Codd Normal Form requires every determinant to be a candidate key. In my project, decomposing customer shipping addresses into 3NF normalized tables resolved duplicate update anomalies across our e-commerce order management system.
+**Normalization** organizes relational schemas to eliminate redundancy. **1NF** requires atomic attributes without repeating groups or arrays. **2NF** removes partial dependency, ensuring non-key attributes depend on the entire composite primary key. **3NF** removes transitive dependency, where non-key columns must not depend on other non-key columns. Boyce-Codd Normal Form requires every determinant to be a candidate key. Separating customer shipping addresses into 3NF tables avoids updating the same city in dozens of order rows.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Normalization** — decomposing tables to eliminate redundancy and update anomalies
@@ -561,10 +562,10 @@ The classic normalization saying states that non-key columns must depend upon th
 *Commonly asked at: Amazon, Microsoft, Barclays, Cognizant*
 
 **⚡ One-line answer**
-**Index seek** means navigating B-tree intermediate levels in logarithmic time to locate qualifying rows directly.
+**Index seek** navigates B-tree intermediate levels in logarithmic time to locate qualifying rows directly.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **index seek** means navigating B-tree intermediate levels in logarithmic time to jump directly to target rows. In contrast, an **index scan** is a sequential read traversing all leaf pages of an index from start to finish. A table scan reads an entire heap table without indexes. A **key lookup** is an additional random read into the base table when a non-clustered index lacks selected projection columns. In my project, adding covering indexes eliminated key lookups and cut disk I/O significantly.
+An **index seek** navigates B-tree levels in logarithmic time to jump directly to matching rows. In contrast, an **index scan** reads all leaf pages of an index sequentially from start to finish, while a table scan reads an entire heap table. A **key lookup** is an extra random read into the base table when a non-clustered index lacks selected columns. Adding a **covering index** with `INCLUDE` eliminates key lookups and cuts logical reads dramatically.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Index seek** — navigating B-tree levels directly to locate matching rows
@@ -601,7 +602,7 @@ INCLUDE (OrderId, TotalAmount);
 | Key Lookup | Random point lookups | High random I/O | Small row counts |
 
 **🔬 Under the hood (optional)**
-The tipping point where the optimizer switches from a Non-Clustered Seek plus Key Lookup to a full Clustered Index Scan typically occurs when rows exceed 1% to 5% of the table.
+The tipping point where the optimizer switches from a Non-Clustered Seek plus Key Lookup to a Clustered Index Scan typically occurs when the random Key Lookups would touch roughly 25% to 33% of total table pages (which is often ~1% to 5% of rows for narrow lookups).
 
 ---
 
@@ -609,10 +610,10 @@ The tipping point where the optimizer switches from a Non-Clustered Seek plus Ke
 *Commonly asked at: Microsoft, Amazon, TCS, Infosys*
 
 **⚡ One-line answer**
-**SARGable** means a search predicate is formatted to allow direct B-tree index seeks.
+**SARGable** describes a search predicate formatted so SQL Server can perform a direct B-tree index seek.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A predicate is **SARGable**, meaning search argument able, when SQL Server can leverage an index directly to seek qualifying rows. Wrapping an indexed column in a function causes a **non-SARGable predicate**, meaning an expression preventing the optimizer from calculating B-tree seek boundaries. This forces a full **index scan**, evaluating every row sequentially. In my project, refactoring YEAR(OrderDate) = 2026 into an explicit half-open range OrderDate >= '2026-01-01' AND OrderDate < '2027-01-01' transformed multi-second table scans into sub-millisecond index seeks.
+A predicate is **SARGable** (search argument able) when SQL Server can use an index directly to seek qualifying rows. Wrapping an indexed column in a function creates a **non-SARGable predicate**, stopping the optimizer from calculating B-tree seek bounds and forcing a full **index scan**. Rewriting `YEAR(OrderDate) = 2026` as an explicit half-open range `OrderDate >= '2026-01-01' AND OrderDate < '2027-01-01'` restores the index seek and cuts logical reads dramatically.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **SARGable** — search argument able predicate enabling direct index seeks
@@ -657,10 +658,10 @@ When a function wraps a column, the optimizer cannot produce seek keys for the s
 *Commonly asked at: Infosys, Wipro, HCL, Cognizant*
 
 **⚡ One-line answer**
-**AFTER trigger** means a trigger executing after statement operations and declarative constraints have successfully completed.
+**AFTER trigger** executes after the triggering DML statement and declarative constraints succeed.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **AFTER trigger** means a post-execution trigger that runs only after all DML operations and table constraints succeed. An **INSTEAD OF trigger** is an intercepting trigger that replaces the triggering DML statement completely with custom logic. Triggers access **inserted and deleted tables**, which are memory pseudo-tables holding pre-modification and post-modification rows for the batch. Triggers fire once per statement, not per row. In my project, we use AFTER triggers strictly for audit logging and INSTEAD OF triggers to enable writes on complex views.
+An **AFTER trigger** runs only after the DML statement and table constraints succeed. An **INSTEAD OF trigger** intercepts the statement and replaces it with custom logic. Both access **inserted and deleted tables**, which are special row-versioned tables holding the before and after images for the batch. Triggers fire once per statement, not once per row. Production teams typically keep AFTER triggers limited to lightweight auditing and use INSTEAD OF triggers to enable writes on multi-table views.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **AFTER trigger** — trigger firing after DML statement and constraints succeed
@@ -701,7 +702,7 @@ END;
 | Primary use case | Auditing and cascading rules | Enabling writes on views |
 
 **🔬 Under the hood (optional)**
-Inserted and deleted pseudo-tables are backed by the version store or transaction log and reflect the row state changes for the batch statement.
+Since SQL Server 2005, the `inserted` and `deleted` tables are backed by the TempDB version store and reflect all row changes for the statement batch.
 
 ---
 
@@ -709,10 +710,10 @@ Inserted and deleted pseudo-tables are backed by the version store or transactio
 *Commonly asked at: TCS, Cognizant, Accenture, Capgemini*
 
 **⚡ One-line answer**
-**WHERE clause** means a pre-aggregation filter evaluating individual rows before grouping and aggregate calculations occur.
+**WHERE clause** filters individual rows before grouping and aggregate calculations occur.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **WHERE clause** means a pre-aggregation filter evaluating individual table rows before grouping occurs, so it cannot contain aggregate functions. In contrast, the **HAVING clause** is a post-aggregation filter evaluating summarized group records after the GROUP BY clause completes. A query follows strict **logical query processing**, executing FROM, WHERE, GROUP BY, HAVING, and SELECT in order. In my project, moving status filters out of HAVING and into WHERE reduced input rows before aggregation, cutting CPU usage and memory grant sizes significantly.
+The **WHERE clause** filters individual rows before grouping runs, so it cannot reference aggregate functions. In contrast, the **HAVING clause** filters summarized groups after `GROUP BY` completes. SQL evaluates clauses in a fixed **logical query processing** order: `FROM`, `WHERE`, `GROUP BY`, `HAVING`, and `SELECT`. Moving group-key or row filters out of `HAVING` and into `WHERE` shrinks the dataset before aggregation, cutting CPU and memory grant overhead.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **WHERE clause** — pre-aggregation filter evaluating rows before grouping occurs
@@ -727,13 +728,13 @@ WHERE is filtering out spoiled apples before putting them into a basket. HAVING 
 
 **💻 Code**
 ```sql
--- ❌ Inefficient: Filtering row status inside HAVING after aggregation
+-- ❌ Inefficient: Filters DepartmentId in HAVING after aggregating every department
 SELECT DepartmentId, AVG(Salary) FROM dbo.Employees
-GROUP BY DepartmentId HAVING Status = 'Active';
+GROUP BY DepartmentId HAVING DepartmentId = 10;
 
--- ✅ Efficient: Filters inactive rows before aggregation runs
+-- ✅ Efficient: Filters rows in WHERE before aggregation runs
 SELECT DepartmentId, AVG(Salary) FROM dbo.Employees
-WHERE Status = 'Active' GROUP BY DepartmentId;
+WHERE DepartmentId = 10 GROUP BY DepartmentId;
 ```
 
 **⚠️ Likely follow-up**
@@ -758,10 +759,10 @@ Logical query execution processes clauses in order: FROM, ON, JOIN, WHERE, GROUP
 *Commonly asked at: Amazon, Microsoft, Wells Fargo, Barclays*
 
 **⚡ One-line answer**
-**Temporary table** means a physical table created in TempDB with statistics, indexes, and parallel execution support.
+**Temporary table** is a physical table created in TempDB with statistics, indexes, and parallel execution support.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **CTE** is a non-persisted syntactic view that expands inline into the main query without statistics. A **table variable** is a lightweight table structure residing in TempDB that lacks distribution statistics, causing the optimizer to estimate a default single-row cardinality. In contrast, a **temporary table** means a physical table created in TempDB supporting full column statistics, secondary indexes, and parallel execution plans. In my project, replacing large recursive CTEs with indexed temporary tables cut batch execution from minutes to seconds.
+A **CTE** is a non-persisted query expression that expands inline each time it is referenced and holds no statistics of its own. A **table variable** is a lightweight TempDB structure without column statistics, causing the optimizer to assume a 1-row estimate unless deferred compilation applies; notably, a table variable also does not roll back on `ROLLBACK TRANSACTION`. In contrast, a **temporary table** is a physical TempDB table supporting full column statistics, secondary indexes, and full transaction rollback. In a reporting API we maintained, replacing multi-referenced non-recursive CTEs with indexed temporary tables avoided repeated scans and fixed poor join plans.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Temporary table** — physical TempDB table with full column statistics and indexes
@@ -786,15 +787,16 @@ SELECT OrderId, TotalAmount FROM dbo.Orders WHERE TotalAmount > 1000;
 ```
 
 **⚠️ Likely follow-up**
-- **Q:** Does a table variable stay purely in memory?
-- **A:** No, this is a common myth. Table variables allocate pages in TempDB just like temporary tables, but they do not maintain distribution statistics or trigger recompilations.
+- **Q:** Does a table variable stay purely in memory, and does it roll back on `ROLLBACK TRANSACTION`?
+- **A:** No to both. Table variables allocate pages in TempDB (cached in the buffer pool just like `#Temp` tables) rather than staying purely in memory, and unlike `#Temp` tables, changes to a `@TableVariable` are **not** rolled back when `ROLLBACK TRANSACTION` executes.
 
 **📊 Quick comparison**
 | Feature | CTE | Table Variable | Temp Table |
 | --- | --- | --- | --- |
-| Storage location | None unpersisted query | TempDB and memory cache | TempDB physical pages |
+| Storage location | Inline query (spools only if needed) | TempDB (pages + buffer cache) | TempDB (pages + buffer cache) |
 | Statistics | Inherits from base tables | Zero column statistics | Full column statistics |
-| Secondary indexes | Not supported | Only PRIMARY / UNIQUE | Fully supported |
+| Secondary indexes | Not supported | Inline non-unique INDEX supported (SQL 2014+), no CREATE INDEX / stats | Fully supported |
+| Transaction rollback | Not applicable | Does NOT roll back | Rolls back normally |
 | Scope lifetime | Single SQL statement | Current batch or procedure | Current session or proc |
 | Ideal data size | Inline query readability | Under 100 rows | Thousands to millions |
 
@@ -808,10 +810,10 @@ SQL Server 2019 introduced Table Variable Deferred Compilation, compiling execut
 ### Topic 1: 8KB Pages, Extents & How Data is Physically Stored
 
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
-  > "SQL Server reads and writes data in fixed **8KB Pages** (8,192 bytes), not individual rows. Eight contiguous pages form a **64KB Extent**. Even if a row has only 10 bytes, SQL Server must load the entire 8KB page into memory. The actual data payload per page is capped at **8,060 bytes** because 96 bytes are reserved for the Page Header and remaining bytes store the Slot Array."
+  > "SQL Server reads and writes data in fixed **8KB Pages** (8,192 bytes), not individual rows. Eight contiguous pages form a **64KB Extent**. Even if a row has only 10 bytes, SQL Server loads the entire 8KB page into memory. Each page has a 96-byte header, leaving **8,096 usable bytes** shared dynamically by data rows and a 2-byte-per-row slot array, while **8,060 bytes** is the maximum in-row size of a single row."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
-  * **Formal Definition:** The atomic unit of physical disk storage and I/O transfer in SQL Server. An 8KB (8,192 bytes) data page contains a 96-byte header, an 8,060-byte data payload area, and a 2-byte-per-row slot array pointing to row byte offsets. Extents are 64KB contiguous blocks of eight 8KB pages allocated uniformly or mixed.
-  * **Rubric Keywords / Scoring Criteria:** 8KB Page (8,192 bytes), 96-Byte Page Header, 8,060-Byte Boundary, Slot Array (Row Offset Table), Extents (64KB, Uniform vs Mixed), Buffer Pool Cache Pages, Disk Sector Alignment.
+  * **Formal Definition:** The atomic unit of physical disk storage and I/O transfer in SQL Server. An 8KB (8,192-byte) data page reserves a 96-byte header, leaving **8,096 usable bytes** shared dynamically by rows and a 2-byte-per-row slot array growing backward from the end of the page. **8,060 bytes** is the maximum in-row size of a single row. Extents are 64KB contiguous blocks of eight 8KB pages allocated uniformly or mixed.
+  * **Rubric Keywords / Scoring Criteria:** 8KB Page (8,192 bytes), 96-Byte Page Header, 8,096 Usable Bytes, 8,060-Byte Single-Row Limit, Slot Array (Row Offset Table), Extents (64KB, Uniform vs Mixed), Buffer Pool Cache Pages, Disk Sector Alignment.
 * **🧠 Relatable Everyday Indian Analogy:**
   > Think of SQL Server like a ruled notebook where each sheet is exactly 8KB. You cannot tear off a postage-stamp-sized slip to write one number—you must pull out an entire 8KB sheet. An **Extent** is a packet of 8 sheets bundled together.
 * **💻 Clean, Runnable T-SQL Code Snippet:**
@@ -879,7 +881,7 @@ INCLUDE (OrderDate, TotalAmount, Status);
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
   > "When comparing two different datatypes in a WHERE clause, SQL Server follows strict **Data Type Precedence**. Because `NVARCHAR` has higher precedence than `VARCHAR`, passing an `NVARCHAR` parameter (such as `N'rajesh'` or default strings in Entity Framework / Dapper) against a `VARCHAR` column forces SQL Server to run `CONVERT_IMPLICIT(NVARCHAR, Col)` on every single row of the table, destroying SARGability and converting an Index Seek into a full table scan."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
-  * **Formal Definition:** Automatic data type coercion governed by Microsoft relational data type precedence rules. Lower precedence types (`VARCHAR`) are implicitly converted to higher precedence types (`NVARCHAR`), applying a non-deterministic conversion wrapper over the column attribute.
+  * **Formal Definition:** Automatic data type coercion governed by SQL Server data type precedence rules. Lower-precedence types (`VARCHAR`) are implicitly converted to higher-precedence types (`NVARCHAR`), wrapping the column in `CONVERT_IMPLICIT`—a non-SARGable conversion that prevents an index seek in SQL collations (and in Windows collations where code-page/Unicode sort rules differ).
   * **Rubric Keywords / Scoring Criteria:** Data Type Precedence, `CONVERT_IMPLICIT`, Non-SARGable Coercion, Collation Mismatch, ORM Parameter Mapping (`AddWithValue` anti-pattern).
 * **🧠 Relatable Everyday Indian Analogy:**
   > A passport scanner built for Indian Rupees being fed US Dollars. Instead of scanning instantly, the machine must convert every single bill through a currency converter exchange before reading it.
@@ -898,7 +900,7 @@ SELECT EmployeeId FROM dbo.Employees WHERE Email = 'test@company.com';
 ### Topic 5: Parameter Sniffing in Plain English & 4 Everyday Fixes
 
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
-  > "Parameter Sniffing occurs when the Query Optimizer inspects the parameters passed during the **first execution** of a stored procedure, creates an execution plan optimized for those specific values, and stores it in the plan cache. If subsequent executions supply parameters with radically different data volumes (data skew), the cached plan suffers severe degradation. The 4 senior remedies are: `OPTIMIZE FOR (@var = UNKNOWN)`, `OPTION (RECOMPILE)`, local variable decoupling, and Plan Guides."
+  > "Parameter Sniffing occurs when the Query Optimizer inspects the parameters passed during the **first execution** of a stored procedure, creates an execution plan optimized for those specific values, and stores it in the plan cache. If subsequent executions supply parameters with radically different data volumes (data skew), the cached plan suffers severe degradation. The 4 common remedies are: `OPTIMIZE FOR (@var UNKNOWN)`, `OPTION (RECOMPILE)`, local variable decoupling, and Plan Guides / Query Store plan forcing."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
   * **Formal Definition:** Caching and re-execution of a query execution plan compiled against the initial parameter histogram cardinality. Parameter skew across invocations leads to suboptimal plan execution when selectivity diverges from initial compilation.
   * **Rubric Keywords / Scoring Criteria:** Query Compilation, Plan Cache, Parameter Skew, 4 Production Remedies: `OPTION (RECOMPILE)`, `OPTIMIZE FOR UNKNOWN`, Local Variable Decoupling, Plan Guides / Query Store.
@@ -912,7 +914,7 @@ AS
 BEGIN
     SELECT OrderId, TotalAmount FROM dbo.Orders
     WHERE TenantId = @TenantId
-    OPTION (OPTIMIZE FOR (@TenantId = UNKNOWN));
+    OPTION (OPTIMIZE FOR (@TenantId UNKNOWN));
 END;
 
 -- Production Fix 2: Local Variable Decoupling (Breaks parameter sniffing)
@@ -956,10 +958,10 @@ COMMIT TRANSACTION;
 ### Topic 7: Lock Escalation Mechanics (~5,000 Lock Threshold)
 
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
-  > "Lock Escalation is an automated memory-protection mechanism where SQL Server converts fine-grained row or page locks into a single coarse-grained **Table Lock** (`TABLOCKX` or `TABLOCK`). Escalation is triggered when a single transaction acquires exceeding **~5,000 locks** on a single table. It saves RAM (each lock consumes 96 bytes) but completely crushes concurrency by blocking all other sessions."
+  > "Lock Escalation is a memory-protection mechanism where SQL Server converts fine-grained row or page locks into a coarse-grained **Table Lock** (an `X` or `S` lock mode—distinct from the `TABLOCKX` table hint). Escalation triggers when a **single T-SQL statement** acquires roughly **5,000 locks** on one table or partition (HoBt), or separately when Lock Manager memory pressure rises. It saves RAM (each lock structure and owner totals 96 bytes) at the cost of blocking other sessions."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
-  * **Formal Definition:** Algorithmic conversion of fine-grained locks (Row/Key/Page) to coarse-grained locks (Table) triggered by memory thresholds (~5,000 locks per reference). Managed via table properties (`LOCK_ESCALATION = AUTO / TABLE / DISABLE`).
-  * **Rubric Keywords / Scoring Criteria:** 5,000 Lock Threshold, Memory Conservation (96 bytes per lock object), Lock Escalation Event (`sys.dm_tran_locks`), Batching via `TOP (4000)`.
+  * **Formal Definition:** Algorithmic conversion of fine-grained locks (Row/Key/Page) to coarse-grained locks (Table or Partition) triggered when a single T-SQL statement exceeds ~5,000 locks on one HoBt, or under memory pressure. Controlled via table properties (`LOCK_ESCALATION = AUTO / TABLE / DISABLE`).
+  * **Rubric Keywords / Scoring Criteria:** 5,000 Lock Threshold (Per Statement Per HoBt), Memory Conservation (96 bytes total per lock), Lock Escalation Event (`sys.dm_tran_locks`), Batching via `TOP (4000)`.
 * **🧠 Relatable Everyday Indian Analogy:**
   > A hotel manager holding keys to 50 individual rooms. When one group books 100 rooms, instead of carrying 100 heavy keys, the manager puts a chain across the entire hotel floor and locks the master gate!
 * **💻 Clean, Runnable T-SQL Code Snippet:**
@@ -974,7 +976,7 @@ BEGIN
     WHERE LogDate < DATEADD(year, -2, GETDATE());
 
     SET @RowsDeleted = @@ROWCOUNT;
-    CHECKPOINT; -- Truncates inactive VLF space in simple recovery
+    WAITFOR DELAY '00:00:00.050'; -- Brief pause lets concurrent OLTP traffic proceed; avoid CHECKPOINT inside OLTP loops
 END;
 ```
 
@@ -983,7 +985,7 @@ END;
 ### Topic 8: Deadlocks: What They Are, Detection (Error 1205), and Fixes
 
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
-  > "A Deadlock occurs when two or more transactions have a cyclic dependency, each holding a lock that the other needs to proceed. Neither can advance, violating Coffman's circular wait condition. SQL Server's background **Lock Monitor thread** detects the cycle every 5 seconds, selects the transaction with the lowest rollback cost as the **deadlock victim**, rolls it back, and returns **Error 1205** to the client."
+  > "A Deadlock occurs when two or more transactions each hold a lock that the other needs, creating a circular wait where neither session can advance. SQL Server's background **Lock Monitor thread** wakes up every 5 seconds (and faster, down to 100ms, under frequent deadlocks), selects the transaction with the lowest rollback cost as the **deadlock victim**, rolls it back, and returns **Error 1205** to the client."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
   * **Formal Definition:** A cyclic concurrency block where sessions form a closed cycle in the lock wait-for graph. Detected by the lock monitor thread; resolved by terminating the lowest `DEADLOCK_PRIORITY` or least expensive rollback transaction.
   * **Rubric Keywords / Scoring Criteria:** Circular Wait-For Graph, Lock Monitor Thread (polling 100ms–5000ms), Error 1205, Deadlock Victim, Extended Events `system_health`, Consistent Object Access Order.
@@ -1006,16 +1008,16 @@ COMMIT TRANSACTION;
 * **⚡ Crisp, Direct Answer (30-Second Interview Pitch):**
   > "Both RCSI and Snapshot Isolation eliminate reader-writer blocking by serving committed row versions from the **TempDB Version Store**. Under **RCSI**, readers see the last committed version at the **statement level** without holding Shared locks. Under **Snapshot Isolation**, readers see the committed snapshot as of the **start of the transaction**, providing repeatable reads but introducing update-conflict errors if concurrent writes touch the same row."
 * **🎯 Formal Definition & Rubric Keywords Interviewers Want to Hear:**
-  * **Formal Definition:** Multi-Version Concurrency Control (MVCC) implementations in SQL Server. RCSI evaluates statement-level consistency; Snapshot Isolation evaluates transaction-level consistency with optimistic first-committer-wins conflict detection.
+  * **Formal Definition:** Multi-Version Concurrency Control (MVCC) implementations in SQL Server. RCSI provides statement-level read consistency; Snapshot Isolation provides transaction-level read consistency where the first committer wins and conflicting updates fail with Error 3960.
   * **Rubric Keywords / Scoring Criteria:** MVCC, TempDB Version Store, 14-Byte Row Pointer Overhead, Statement-Level vs Transaction-Level Snapshot, Elimination of Shared (S) locks, Update Conflict Error 3960.
 * **🧠 Relatable Everyday Indian Analogy:**
   > Photocopying a document: Instead of reading the master paper while the author is trying to edit it with a pen (blocking), the office boy gives you a photocopy of how it looked 1 minute ago. You read your copy peacefully while the author continues writing.
 * **💻 Clean, Runnable T-SQL Code Snippet:**
 ```sql
--- Enable RCSI at database level (Senior standard for high-throughput OLTP)
+-- Enable RCSI at database level (run in a maintenance window; ROLLBACK IMMEDIATE kills active connections)
 ALTER DATABASE HighVolumeDB 
 SET READ_COMMITTED_SNAPSHOT ON 
-WITH ROLLBACK IMMEDIATE;
+WITH NO_WAIT; -- Or schedule WITH ROLLBACK IMMEDIATE during a maintenance window
 ```
 
 ---
@@ -1028,14 +1030,18 @@ WITH ROLLBACK IMMEDIATE;
   * **Formal Definition:** Physical storage implications of row versioning. 14 bytes appended to row headers pointing to version chains in TempDB allocation pages. Garbage collection managed asynchronously by a background version cleaner thread.
   * **Rubric Keywords / Scoring Criteria:** TempDB Version Store, 14-Byte Row Expansion, Page Split amplification, Asynchronous Version Cleaner, Allocation Contention (PFS/GAM/SGAM), Multi-File TempDB Rule.
 * **🧠 Relatable Everyday Indian Analogy:**
-  > An office recycling bin: If 500 employees shred drafts into one small wastepaper basket in the corridor, the corridor overflows with paper scraps unless the cleaning crew empties the bin continuously.
+  > Keeping a photocopy logbook in a busy bank: every time a clerk updates a ledger row, they first drop a dated photocopy of the before-image into a shared TempDB cabinet. If one auditor keeps an open folder for hours, the cleanup crew cannot remove any newer photocopies and the TempDB cabinet fills up.
 * **💻 Clean, Runnable T-SQL Code Snippet:**
 ```sql
--- Monitor TempDB Version Store space consumption
+-- Monitor TempDB Version Store space consumption (run in tempdb context)
+USE tempdb;
 SELECT 
-    version_store_reserved_page_count * 8 / 1024 AS VersionStore_MB,
-    current_transaction_count AS ActiveSnapshotTransactions
-FROM sys.dm_tran_top_version_generators;
+    SUM(version_store_reserved_page_count) * 8.0 / 1024 AS VersionStore_MB
+FROM sys.dm_db_file_space_usage;
+
+-- Count active transactions using row versioning
+SELECT COUNT(*) AS ActiveSnapshotTransactions
+FROM sys.dm_tran_active_snapshot_database_transactions;
 ```
 
 ---
@@ -1185,7 +1191,7 @@ CREATE TABLE dbo.GoodTable (
 | INT IDENTITY | Sequential append | Zero mid-page splits | Compact 4-byte key |
 
 **🔬 Under the hood (optional)**
-Sequential GUIDs are generated based on the network card MAC address and timestamp. They prevent splits until the SQL Server service restarts and creates a new baseline.
+Sequential GUIDs are generated from the network card MAC address and timestamp via Windows' `UuidCreateSequential`. They prevent splits until the **Windows OS** restarts and creates a new baseline.
 
 ---
 
@@ -1196,7 +1202,7 @@ Sequential GUIDs are generated based on the network card MAC address and timesta
 **Memory grant** means workspace RAM allocated to a query for sorting or hash join operations.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **memory grant** means dedicated workspace RAM allocated upfront to execute sort and hash operations. The optimizer sizes this grant based on **cardinality estimation**, meaning predicted row counts derived from column statistics. If stale statistics underestimate row volumes, the allocated grant proves insufficient, causing a **TempDB spill** where intermediate rows overflow to disk storage. In my project, updating outdated statistics with full scans restored accurate cardinality predictions, eliminating TempDB sort spills and cutting query runtimes from forty seconds down to two hundred milliseconds.
+A **memory grant** means dedicated workspace RAM allocated upfront to execute sort and hash operations. The optimizer sizes this grant based on **cardinality estimation**, meaning predicted row counts derived from column statistics. If stale statistics underestimate row volumes, the allocated grant proves insufficient, causing a **TempDB spill** where intermediate rows overflow to disk storage. In a heavy reporting query, updating outdated statistics with full scans fixed cardinality skew, stopped TempDB sort spills, and brought runtime down from tens of seconds to under a second.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Memory grant** — workspace RAM reserved for sort and hash operations
@@ -1335,7 +1341,7 @@ OPTION (RECOMPILE) allows the optimizer to replace parameters with literal const
 **Statistics** means metadata objects containing distribution histograms and density vectors that guide query optimization.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold, roughly the square root of 500 times table rows. In my project, scheduling nightly maintenance with full scans prevented stale statistics and stopped unexpected execution plan regressions.
+**Statistics** are metadata objects containing density vectors and a **histogram**, which is a distribution curve with up to 200 steps modeling data values. The optimizer uses these objects for **cardinality estimation**, meaning predicting row counts to choose optimal join and index operators. Statistics become stale when row modifications cross the dynamic update threshold—`MIN(500 + 0.20 * N, SQRT(1000 * N))` in SQL Server 2016+. Scheduling targeted stats updates prevented stale plans and stopped sudden query regressions.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Statistics** — metadata objects modeling column value distributions and densities
@@ -1370,7 +1376,7 @@ UPDATE STATISTICS dbo.Transactions WITH FULLSCAN;
 | Accuracy | Approximation on large tables | Exact histogram distribution |
 
 **🔬 Under the hood (optional)**
-Since SQL Server 2016, the threshold to trigger auto-update statistics is dynamic: roughly the square root of 500 times total table rows.
+Since SQL Server 2016 (compat level 130+), the threshold to trigger auto-update statistics is dynamic: `MIN(500 + 0.20 * N, SQRT(1000 * N))` rows modified.
 
 ---
 
@@ -1618,15 +1624,15 @@ Because COALESCE translates to CASE WHEN a IS NOT NULL THEN a ELSE b END, comple
 *Commonly asked at: Amazon, Barclays, Cognizant, Infosys*
 
 **⚡ One-line answer**
-**REBUILD** means dropping and recreating an entire index from scratch with full statistics updates and fill factor reapplication.
+**REBUILD** means recreating an index B-tree structure, updating that index's statistics, and reapplying the fill factor.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **index rebuild** means dropping and recreating the B-tree structure from scratch, removing all fragmentation, reapplying the configured fill factor, and triggering an **automatic statistics update** with full scan equivalents. In contrast, an **index reorganize** performs in-place compaction, meaning defragmenting leaf pages in-place without taking heavy locks, updating statistics, or reapplying fill factors. In my project, we automate maintenance by reorganizing indexes with fragmentation between five and thirty percent, and scheduling offline or online rebuilds only when fragmentation exceeds thirty percent.
+An **index rebuild** recreates the B-tree structure, removes fragmentation, reapplies the configured fill factor, and refreshes **that index's statistics** with full-scan equivalence (while leaving standalone column statistics unchanged). In contrast, an **index reorganize** performs in-place leaf-page compaction online without heavy locks, stats updates, or fill factor reapplication. In maintenance jobs, we reorganize indexes at 5–30% fragmentation and rebuild only above 30%.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Index rebuild** — dropping and recreating entire B-tree structure from scratch
+- ⭐ **Index rebuild** — recreating the B-tree structure and refreshing that index's statistics
 - ⭐ **Index reorganize** — defragmenting and compacting leaf pages in-place online
-- ⭐ **Automatic statistics update** — statistics refresh triggered automatically during an index rebuild
+- ⭐ **Index statistics update** — stats refresh triggered on the rebuilt index (non-partitioned rebuild)
 - **In-place compaction** — reordering and packing leaf pages without rebuilding B-tree
 - **Online operation** — rebuilding indexes while permitting concurrent read and write operations
 - **Index fill factor** — page headroom reapplied during rebuilds to avoid splits
@@ -1695,7 +1701,7 @@ OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140'));
 
 **⚠️ Likely follow-up**
 - **Q:** What database setting enables Adaptive Joins?
-- **A:** The database compatibility level must be set to 140 (SQL Server 2017) or higher, with batch mode enabled or row-store adaptive joins enabled in SQL Server 2019.
+- **A:** Batch Mode Adaptive Joins require compatibility level 140 (SQL Server 2017) with a **Columnstore index**, or compatibility level 150 (SQL Server 2019+) for **Batch Mode on Rowstore** without a Columnstore index.
 
 **📊 Quick comparison**
 | Execution Phase | Small Row Input | Large Row Input |

@@ -111,7 +111,7 @@
 **Server GC** is a multi-threaded throughput engine allocating dedicated heaps and collection threads per CPU core.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "The CLR provides two garbage collection modes. **Workstation GC** uses one shared heap, optimizing client desktop UI responsiveness. Conversely, **Server GC** creates dedicated managed heaps and collection threads per CPU core, maximizing throughput for ASP.NET Core web services. Full Gen 2 sweeps trigger stop-the-world pauses freezing worker threads. To mitigate pauses, modern .NET defaults to **Background GC**—collecting ephemeral Gen 0 and Gen 1 memory concurrently while background threads process Gen 2. In Kubernetes, configure heap limits to avoid pod termination."
+  > "The CLR provides two garbage collection modes. **Workstation GC** uses one shared heap, optimizing client desktop UI responsiveness. Conversely, **Server GC** creates dedicated managed heaps and collection threads per core, maximizing throughput for ASP.NET Core web services. Full Gen 2 sweeps trigger stop-the-world pauses freezing worker threads. To keep pauses short, modern .NET defaults to **Background GC**—collecting long-lived Gen 2 memory concurrently on a background thread while ephemeral Gen 0 and Gen 1 collections remain brief foreground pauses. In Kubernetes containers, configure heap limits to avoid pod eviction."
 **🧠 Memory hook**
   * Workstation GC is like 1 accountant handling books for the entire office.
   * Server GC is like giving every executive their own personal accountant. It works blazing fast, but consumes far more office space (RAM)!
@@ -119,23 +119,23 @@
 **🎯 Terms the interviewer listens for**
 - ⭐ **Server GC** — multi-threaded GC allocating dedicated heaps and threads per core
 - ⭐ **Workstation GC** — single-heap GC optimizing UI responsiveness on one shared thread
-- ⭐ **Background GC** — non-blocking collection of ephemeral generations while user threads run
+- ⭐ **Background GC** — concurrent collection of Gen 2 memory on background threads while app threads run
 - **Heap hard limit** — container memory ceiling enforced via DOTNET_GCHeapHardLimit in Kubernetes
 - **OOMKilled** — Linux kernel termination of container pods exceeding memory limits
 
 **💻 Code**
-  * **Scenario:** High-concurrency UPI payment webhook service deployed to Kubernetes. The deployment manifest defines `resources.limits.memory: 512Mi`, running on a 32-core AMD EPYC Kubernetes worker node.
+  * **Scenario:** High-concurrency UPI payment webhook service deployed to Kubernetes. The deployment manifest sets `resources.limits.memory: 512Mi` without an explicit CPU limit on a 32-core AMD EPYC Kubernetes worker node.
   * **❌ Bad Production Trap (The Default Server GC Crash):**
     ```yaml
     # Kubernetes Deployment Spec
     resources:
       limits:
         memory: "512Mi"
-        cpu: "1000m"
-    # THE TRAP: .NET Server GC detects the physical worker node's 32 CPU cores!
+        # No limits.cpu set (or pre-.NET 8 without DATAS dynamic heap scaling)
+    # THE TRAP: Without a CPU limit, .NET Server GC sees all 32 host CPU cores!
     # Server GC spins up 32 separate managed heaps and 32 GC threads inside this tiny pod!
-    # Server GC delays collections to maximize throughput. With 32 heaps growing simultaneously,
-    # memory hits 520 MB within 40 seconds before GC kicks in -> Linux OOMKilled (Exit Code 137)!
+    # Because Server GC tunes collection budgets for high throughput, 32 growing heaps can push
+    # native/managed memory past 512 MiB under load spikes -> Linux OOMKilled (Exit Code 137)!
     ```
   * **✅ Senior Production Code (The Fix):**
     ```json
@@ -159,11 +159,11 @@
     > "For example, in our Kubernetes payment microservice capped at 512 MB RAM on a 32-core node, Server GC spawned 32 dedicated heaps that blew past the cgroup memory limit before GC even triggered, causing random `OOMKilled` Exit Code 137 restarts. We resolved this by configuring `DOTNET_GCHeapHardLimitPercent=75` and setting `DOTNET_gcServer=0`, which pinned the managed heap to a single lightweight workstation thread and eliminated pod evictions entirely."
 
 * **📌 Why Kubernetes Pods Get `OOMKilled`:**  
-  1. Suppose your physical Kubernetes worker node has **16 CPU cores**, but you configure your pod with a tight memory limit of **512 MB**.
-  2. By default, Server GC sees the physical machine's 16 cores and creates **16 separate memory heaps**!
-  3. Server GC is intentionally tuned for high throughput, so it waits longer before triggering a cleanup to save CPU cycles.
-  4. With 16 heaps growing simultaneously, total memory usage easily crosses 512 MB *before* Server GC even decides to clean up.
-  5. The Linux kernel immediately kills the pod (`OOMKilled` with exit code 137).
+  1. Suppose your physical Kubernetes worker node has **32 CPU cores**, and your pod defines a tight memory limit of **512 MiB** without a CPU limit (so the CLR sees all 32 host cores, unlike when `limits.cpu` is set in .NET Core 3.0+).
+  2. By default, Server GC creates **one heap per visible core**—32 separate memory heaps and GC threads. (In **.NET 8/9+**, **DATAS**—Dynamically Adapting To Application Sizes—shrinks Server GC heaps automatically when throughput/memory stays small, though `DATAS` still needs headroom in tiny pods.)
+  3. Server GC is tuned for throughput, so it allows larger allocation budgets before collecting.
+  4. Across many simultaneous heaps and native segment reserves, RSS crosses 512 MiB under load spikes.
+  5. The Linux cgroup kernel kills the pod (`OOMKilled` with exit code 137).
 
 **⚠️ Likely follow-up**
 **Question:** What is the most common mistake developers make here, and how do you fix it?
@@ -246,7 +246,7 @@
 **ArrayPool** is a shared pool lending reusable memory arrays to prevent heap allocation churn.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Instead of allocating large buffers on the LOH, we use **ArrayPool**—a shared pool renting pre-allocated arrays to eliminate garbage collection pressure. Two severe traps exist. First, a **buffer leak**—omitting ArrayPool.Return inside a finally block—exhausts the pool and forces new heap allocations. Second, a **dirty buffer**—receiving rented memory containing residual data—exposes security vulnerabilities like credential leaks. Always pass clearArray equals true when returning sensitive buffers, and remember rented array lengths may exceed the exact requested size."
+  > "Instead of allocating large buffers on the LOH, we use **ArrayPool**—a shared pool renting pre-allocated arrays to eliminate garbage collection pressure. Two severe traps exist. First, a **buffer leak**—omitting `ArrayPool.Return` inside a `finally` block—starves the pool buckets and forces expensive new heap and LOH allocations. Second, a **dirty buffer**—receiving rented memory containing residual data—exposes security vulnerabilities like credential leaks. Always pass `clearArray: true` when returning sensitive buffers, and remember rented array lengths may exceed the exact requested size."
 **🧠 Memory hook**
   * Normal allocation is like buying a new plastic suitcase every time you travel and throwing it in the garbage.
   * `ArrayPool<T>` is like renting a suitcase from a luggage rental service and returning it when your trip is over.
@@ -269,7 +269,7 @@
         int bytesRead = await requestStream.ReadAsync(buffer, 0, 4096);
         
         // BUG 1: If JSON parsing throws an exception, .Return() is NEVER called!
-        // The pool loses the array and must allocate new ones, causing a steady memory leak.
+        // The pool bucket loses its cached array and must allocate a fresh array on the heap/LOH, inflating GC pressure!
         var data = JsonSerializer.Deserialize<PaymentWebhookDto>(buffer.AsSpan(0, bytesRead));
         
         // BUG 2: Returning with clearArray: false (default) leaves customer PII in memory!
@@ -297,10 +297,10 @@
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our API gateway handling 8,000 RPS, a junior developer rented buffers from `ArrayPool<byte>.Shared` without a `try/finally` block. Whenever invalid JSON triggered an exception, rented arrays were orphaned, forcing the pool to allocate new buffers continuously and causing a steady memory leak. Wrapping all pool returns in `finally` and passing `clearArray: true` prevented memory leakage and stopped customer PII from leaking across requests."
+    > "For example, in our API gateway handling 8,000 RPS, a junior developer rented buffers from `ArrayPool<byte>.Shared` without a `try/finally` block. Whenever invalid JSON triggered an exception, rented arrays were never returned—starving the pool buckets and forcing fresh LOH allocations that spiked Gen 2 GC collections. Wrapping all pool returns in `finally` and passing `clearArray: true` eliminated the allocation churn and stopped customer PII from leaking across requests."
 
 **⚠️ Likely follow-up**
-  1. **The Silent Memory Leak:** If you rent an array and an unhandled exception occurs before you call `.Return()`, that array is lost forever to the pool. The pool has to create new arrays to replenish itself, causing steady memory growth. Always return in a `finally` block!
+  1. **Pool Starvation & Allocation Churn:** If you rent an array and an unhandled exception skips `.Return()`, the array gets collected by GC eventually rather than leaking permanently, **but** the pool bucket loses that buffer and has to allocate brand-new arrays under load—reintroducing LOH/GC churn. Always return in a `finally` block!
   2. **Data Security Leak:** When you return an array, previous request data might linger in memory. If another user rents that same array, they could read sensitive customer PII! Always specify `ArrayPool<T>.Shared.Return(buffer, clearArray: true)` for sensitive data.
 
 * **✅ Senior Production Code Pattern:**  
@@ -391,21 +391,21 @@
 * **Why Interviewers Ask It:** Sync-over-async is the #1 cause of production outages in enterprise .NET APIs under high concurrency.
 
 **⚡ One-line answer**
-**IAsyncStateMachine** is the compiler-generated struct driving asynchronous pause-and-resume execution checkpoints.
+**Sync-over-async** means synchronously blocking a ThreadPool thread with `.Result` or `.GetAwaiter().GetResult()`, starving incoming requests.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Writing async and await does not create new threads. The compiler lowers async methods into an **IAsyncStateMachine**—a struct implementing MoveNext that preserves local variables across suspension points. Calling **Task.Delay** schedules an operating system timer and yields the thread back to the ThreadPool. For network and disk operations, the runtime uses **non-blocking I/O**—releasing threads while hardware drivers process requests via IOCP completion ports. When timers expire or packets arrive, the ThreadPool dispatches any available thread to resume the state machine."
+  > "Calling `.GetAwaiter().GetResult()` or `.Result` on an incomplete asynchronous task triggers **sync-over-async**—locking an OS ThreadPool worker thread idle while waiting for network or disk I/O to finish. Under high concurrency in ASP.NET Core, all initial worker threads become blocked waiting on downstream calls. When databases finish via **IOCP** signals, their async continuations must also wait for free ThreadPool worker threads to resume! Because the CLR's hill-climbing algorithm injects only one or two extra threads per second during **ThreadPool starvation**, Kestrel's request queue overflows, latency spikes to tens of seconds, and requests fail with 504 timeouts. Always use async all the way down."
 **🧠 Memory hook**
   * Imagine an Indian bank branch with 10 teller counters.
   * If all 10 tellers freeze in their seats, refusing to serve the next customer until a courier delivers a file from another city, the entire branch freezes!
   * Hundreds of customers queue up outside the door, and the system grinds to a halt.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **IAsyncStateMachine** — compiler-generated struct implementing MoveNext to manage async state transitions
-- ⭐ **Non-blocking I/O** — yielding execution threads during asynchronous waits without consuming threads
-- ⭐ **Task.Delay** — timer-based asynchronous delay utilizing system timers without blocking threads
-- **IOCP** — operating system completion ports signaling finished hardware I/O packets
-- **ThreadPool** — managed pool of worker threads servicing async method continuations
+- ⭐ **Sync-over-async** — blocking an OS worker thread synchronously on an incomplete Task via `.Result` or `.GetAwaiter().GetResult()`
+- ⭐ **ThreadPool starvation** — exhausting available ThreadPool worker threads so queued async continuations and new requests stall
+- ⭐ **CLR thread injection delay** — conservative ~1–2 threads/sec growth rate when existing worker threads are blocked
+- **IOCP** — operating system I/O completion ports signaling finished network/disk operations back to the ThreadPool
+- **Async all the way down** — architectural rule awaiting asynchronous tasks from controller endpoints to database drivers without blocking
 
 **💻 Code**
   * **Scenario:** Swiggy / Zomato order checkout API serving 4,000 requests/sec. An authentication filter calls a distributed Redis cache service to validate customer session tokens.
@@ -545,6 +545,8 @@
   * With `IAsyncEnumerable<T>`, Kestrel streams each record directly over HTTP using `Transfer-Encoding: chunked`:
 
 **⚠️ Likely follow-up**
+**Question:** How do you support client cancellation when streaming with `IAsyncEnumerable<T>` from EF Core?
+**Answer:** Decorate the `CancellationToken` parameter with `[EnumeratorCancellation]` and forward it to `.AsAsyncEnumerable()` and `.WithCancellation(ct)`. If the HTTP caller disconnects mid-stream, Kestrel cancels the token, stops SQL row streaming immediately, and disposes the underlying reader cleanly.
 
 * **✅ Senior Production Code:**  
   ```csharp
@@ -568,7 +570,7 @@
 **ValueTask** is a struct avoiding heap allocations when asynchronous operations complete synchronously.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "A **Task<T>** is a managed heap object allocating memory on every asynchronous invocation. For high-throughput paths where results are frequently cached, we use **ValueTask**—a lightweight struct avoiding heap allocations entirely upon synchronous completion. However, three cardinal rules apply. Because ValueTask can be backed by a pooled **IValueTaskSource**, you must never await a ValueTask twice, never await it concurrently across threads, and never call AsTask multiple times. Violating these rules causes data corruption because underlying pooled objects recycle immediately after initial consumption."
+  > "A **Task<T>** is a managed heap object allocating memory on every asynchronous invocation. For high-throughput paths where results are frequently cached, we use **ValueTask**—a lightweight struct avoiding heap allocations entirely upon synchronous completion. However, three cardinal rules apply. Because ValueTask can be backed by a pooled **IValueTaskSource**, you must never await a ValueTask twice, never await it concurrently across threads, and never block on `.Result` or `.GetAwaiter().GetResult()` before it completes. Violating these rules causes data corruption because underlying pooled objects recycle immediately after initial consumption."
 **🧠 Memory hook**
   * `Task<T>` is like issuing a brand new plastic transit smartcard every single time you board the metro.
   * `ValueTask<T>` is flashing a reusable token: if you already have the ticket in hand (cache hit), zero paper or plastic is wasted!
@@ -631,6 +633,8 @@
   3. **If you must store it or pass it around, convert it:** Call `.AsTask()` immediately if you need to await it multiple times or use `Task.WhenAll()`.
 
 **⚠️ Likely follow-up**
+**Question:** When is returning `ValueTask<T>` actually *worse* than `Task<T>`?
+**Answer:** Whenever the method almost always executes asynchronously (e.g., normal DB queries without an in-memory cache) and doesn't use a custom pooled `IValueTaskSource`. Returning `ValueTask<T>` enlarges the caller's async state machine because `ValueTask<T>` is a larger struct (`Task<T>` reference + `T` payload + token/flags) than a single `Task<T>` pointer, and calling `.AsTask()` just allocates a `Task` anyway.
 
 * **✅ Senior Production Pattern:**  
   ```csharp
@@ -719,6 +723,8 @@
     > "For example, in our payment gateway token refresh handler, multiple concurrent requests needed to refresh an expired JWT without making duplicate HTTP calls to the auth provider. Because `lock` is thread-affine and cannot cross `await` boundaries, we used `SemaphoreSlim(1, 1)`. Calling `await _mutex.WaitAsync()` asynchronously serialized the callers without blocking operating system threads, while the `finally` block guaranteed safe release regardless of which ThreadPool thread resumed execution."
 
 **⚠️ Likely follow-up**
+**Question:** What about `ReaderWriterLockSlim`—can it replace `SemaphoreSlim` across `await`, and what happens if you skip `finally`?
+**Answer:** No—`ReaderWriterLockSlim` also enforces strict thread affinity and throws `SynchronizationLockException` if exited on a different ThreadPool thread after `await`. And forgetting `_gate.Release()` inside a `finally` block causes permanent **lock poisoning**: the first unhandled exception exhausts the semaphore count, hanging all subsequent callers forever.
 
 * **✅ Senior Production Code:**  
   ```csharp
@@ -795,7 +801,7 @@
             {
                 FullMode = BoundedChannelFullMode.Wait, // Suspends fast producers asynchronously!
                 SingleWriter = false,
-                SingleReader = true // Enables internal lock-free ring buffer optimizations!
+                SingleReader = true // Optimizes single-reader signaling (BoundedChannel still locks internally; Unbounded+SingleReader is lock-free SPSC)
             });
 
         public ValueTask PublishAuditAsync(AuditEvent ev, CancellationToken ct)
@@ -806,7 +812,7 @@
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // Async consumer: Zero thread blocking! Wakes up on IOCP signal!
+            // Async consumer: Zero thread blocking! Resumes via ThreadPool ValueTask/IValueTaskSource continuations!
             await foreach (var audit in _channel.Reader.ReadAllAsync(stoppingToken))
             {
                 await PersistAuditToDatabaseAsync(audit, stoppingToken);
@@ -822,6 +828,8 @@
   * **Built-in Backpressure:** Set `BoundedChannelOptions` with `BoundedChannelFullMode.Wait`. If consumers are slow, producers naturally slow down without running out of memory.
 
 **⚠️ Likely follow-up**
+**Question:** When would you change `BoundedChannelFullMode.Wait` to `DropOldest`, and how do you drain gracefully on shutdown?
+**Answer:** Use `DropOldest` for real-time telemetry, stock ticks, or metrics where stale backlog matters less than keeping producers unblocked and capturing the freshest snapshot. For graceful shutdown, call `_channel.Writer.Complete()` so `ReadAllAsync` drains all buffered messages cleanly before exiting.
   ```csharp
   var channel = Channel.CreateBounded<OrderEvent>(new BoundedChannelOptions(5000)
   {
@@ -835,7 +843,7 @@
 
 ## Section 3: ASP.NET Core Runtime, Kestrel & Web API Architecture
 
-### Q11 (JPMorgan / Wells Fargo): "What is a Captive Dependency? How does it cause silent data corruption in production, and why does ASP.NET Core not catch it by default in Release mode?"
+### Q11 (JPMorgan / Wells Fargo): "What is a Captive Dependency? How does it cause silent data corruption in production, and why does ASP.NET Core not catch it by default in non-Development environments?"
 
 * **Why Interviewers Ask It:** One of the most common and destructive bugs in enterprise .NET applications.
 
@@ -843,7 +851,7 @@
 **Captive dependency** means a longer-lived singleton service holds a shorter-lived scoped service reference.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "A **captive dependency** occurs when a longer-lived Singleton service injects a shorter-lived Scoped dependency, trapping the scoped instance in memory for the life of the process. In production, injecting a Scoped DbContext into a Singleton background worker causes concurrent multi-threaded access crashes and memory leaks. In development, ASP.NET Core's **ValidateScopes** flag detects captive dependencies at startup, throwing an InvalidOperationException. To fix this in Singletons, inject **IServiceScopeFactory**—creating an explicit scope with using CreateScope to resolve and dispose DbContext safely per batch."
+  > "A **captive dependency** occurs when a longer-lived Singleton service injects a shorter-lived Scoped dependency, trapping the scoped instance in memory for the life of the process. In production, injecting a Scoped DbContext into a Singleton background worker causes concurrent multi-threaded access crashes and memory leaks. In Development, ASP.NET Core's **ValidateScopes** flag detects captive dependencies at startup, throwing an InvalidOperationException—whereas non-Development environments skip this check by default. To fix this in Singletons, inject **IServiceScopeFactory**—creating an explicit scope with using CreateScope to resolve and dispose DbContext safely per batch."
 **🧠 Memory hook**
   * Imagine an all-day office receptionist who takes a visitor's temporary 5-minute guest badge and permanently staples it to her desk!
   * For the rest of the year, all new visitors are forced to use that one expired badge, corrupting visitor logs and causing absolute chaos!
@@ -867,7 +875,7 @@
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // CATASTROPHE IN PRODUCTION (Release Mode):
+            // CATASTROPHE IN PRODUCTION (ASPNETCORE_ENVIRONMENT=Production):
             // 1. AppDbContext is NOT thread-safe! When background timer overlaps with another thread,
             //    throws: "InvalidOperationException: A second operation started on this context instance..."
             // 2. Memory Leak: DbContext Change Tracker accumulates 500,000 entities, leaking 1.8 GB RAM!
@@ -900,21 +908,22 @@
         }
     }
 
-    // Program.cs Safeguard: Force scope validation in Release builds:
+    // Program.cs Safeguard: Force scope validation across all environments (including Production):
     builder.Host.UseDefaultServiceProvider((context, options) => {
         options.ValidateScopes = true;
         options.ValidateOnBuild = true;
     });
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our payment settlement worker registered as a Singleton `IHostedService`, injecting a Scoped `AppDbContext` created a captive dependency. Because `ValidateScopes` is disabled by default in Release mode, this escaped into production, causing concurrent background threads to collide on the non-thread-safe context with `InvalidOperationException`. We fixed it by injecting `IServiceScopeFactory` to spawn explicit, short-lived scopes per batch, ensuring deterministic disposal and zero memory leaks."
+    > "For example, in our payment settlement worker registered as a Singleton `IHostedService`, injecting a Scoped `AppDbContext` created a captive dependency. Because `ValidateScopes` is disabled by default outside Development (`Production` environment), this escaped into prod, causing concurrent background threads to collide on the non-thread-safe context with `InvalidOperationException`. We fixed it by injecting `IServiceScopeFactory` to spawn explicit, short-lived scopes per batch, ensuring deterministic disposal and zero memory leaks."
 
 **⚠️ Likely follow-up**
-  1. **Multi-threading Crashes:** If you inject `DbContext` (Scoped) into a Singleton service, `DbContext` is **NOT thread-safe**. When concurrent users hit your API, multiple threads mutate the same context simultaneously, throwing `InvalidOperationException`.
-  2. **Massive Memory Leak:** DbContext's internal Change Tracker keeps every entity ever queried in memory forever.
-  3. **Stale Data:** You keep reading outdated data from the local first-level cache.
-
-* **💡 Why Release Mode Doesn't Catch It:** For maximum startup speed, ASP.NET Core enables `ValidateScopes` **only in Development mode**. In Release mode, scope validation is turned off by default!
+**Question:** What are the three runtime failures caused by a captive `DbContext`, and why did `ValidateScopes` miss it in Production?
+**Answer:**
+  1. **Multi-threading Crashes:** `DbContext` is **NOT thread-safe**. When concurrent users or overlapping timers touch the captive context, EF Core throws `InvalidOperationException`.
+  2. **Memory Growth:** DbContext's internal Change Tracker keeps every tracked entity in memory for the process lifetime.
+  3. **Stale Data:** Queries reuse outdated entities cached in the first-level identity map.
+  * **Why Production Environment Misses It:** For faster host startup, `WebApplication.CreateBuilder` enables `ValidateScopes` and `ValidateOnBuild` **only when `ASPNETCORE_ENVIRONMENT=Development`**—regardless of Debug vs Release build configuration. Enable both explicitly in `Program.cs`!
 
 * **✅ Senior Production Fix:**  
   ```csharp
@@ -1084,6 +1093,8 @@
   * Every 2 minutes, the pool retires old handlers (letting active calls drain) and opens new handlers to trigger fresh DNS lookups.
 
 **⚠️ Likely follow-up**
+**Question:** Does a Singleton service consuming a typed `IHttpClientFactory` client suffer from stale DNS? What is the alternative?
+**Answer:** Yes! `AddHttpClient<T>()` registers `T` as **Transient**—so if you inject `T` directly into a **Singleton**, that Singleton traps the `HttpClient` forever and bypasses handler rotation. For Singletons, either resolve typed clients inside a short-lived scope or use a single `static HttpClient` wrapping `new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }` directly.
 
 * **✅ Senior Production Code:** Register typed clients in `Program.cs`:
   ```csharp
@@ -1163,6 +1174,8 @@
   4. **Concurrency Limiter:** Restricts concurrent active requests (e.g. max 10 requests processing simultaneously).
 
 **⚠️ Likely follow-up**
+**Question:** Do .NET's built-in `System.Threading.RateLimiting` limiters work globally across 10 Kubernetes pods?
+**Answer:** No—built-in rate limiters hold counters **in-memory per pod**, so 10 pods each allow up to the full permit limit (`10 × limit`). For strict cluster-wide limits across pods, enforce rate limiting at the API Gateway (YARP/NGINX/Kong/APIM) or use a shared **Redis** sliding-window/token-bucket Lua script.
   ```csharp
   builder.Services.AddRateLimiter(options =>
   {
@@ -1244,6 +1257,8 @@
     > "For example, in our order dashboard with 5M rows, a junior developer cast the EF Core DbSet to `IEnumerable` before filtering with `.Where()`. This bypassed SQL Server translation and pulled all 5 million rows into web server RAM, crashing the pod with an `OutOfMemoryException`. Keeping the query as `IQueryable` translated the filter into a native `TOP (10)` SQL query that executed on the database in 3 milliseconds."
 
 **⚠️ Likely follow-up**
+**Question:** In EF Core 8+, what happens if you use a custom C# helper method inside `.Where()` on an `IQueryable<T>`?
+**Answer:** Unlike EF 6/early EF Core (which silently pulled entire tables into RAM for client evaluation), EF Core 3.0+ **throws an `InvalidOperationException`** when top-level filters cannot translate to SQL—preventing accidental full-table memory loads. However, casting `DbSet` to `IEnumerable<T>` or calling `.ToList()` *before* `.Where()` still bypasses EF Core and downloads every row!
   ```csharp
   // ❌ CRITICAL BUG: Casting to IEnumerable before filtering!
   IEnumerable<Order> orders = _dbContext.Orders; // Pulls ALL 5,000,000 rows into RAM!
@@ -1265,7 +1280,7 @@
 **Cartesian explosion** means massive row multiplication caused by joining multiple independent collection navigation properties.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "In EF Core, **eager loading** multiple independent child collections using consecutive Include calls triggers a **Cartesian explosion**—a SQL join multiplication defect multiplying parent rows across child combinations. For example, loading ten orders and five addresses per customer multiplies each customer into fifty duplicated SQL rows, causing severe data transfer bloat and RAM consumption. To resolve this, I append **AsSplitQuery**—instructing EF Core to execute separate, clean SQL queries for each collection and stitch results together in memory, eliminating redundant row duplication."
+  > "In EF Core, **eager loading** multiple independent child collections using consecutive Include calls triggers a **Cartesian explosion**—a SQL join multiplication defect multiplying parent rows across child combinations. For example, loading ten orders and five addresses per customer multiplies each customer into fifty duplicated SQL rows, causing severe data transfer bloat and RAM consumption. To resolve this, I append **AsSplitQuery**—instructing EF Core to execute separate, clean SQL queries per collection and stitch results in memory. The trade-off is extra database roundtrips and losing single-statement consistency unless wrapped in a `REPEATABLE READ` or `SNAPSHOT` transaction."
 **🧠 Memory hook**
   * Imagine 1 Customer with 10 Orders, and each Order has 10 Items.
   * In a single SQL join, the query returns $1 \times 10 \times 10 = 100$ rows, repeatedly duplicating customer and order details across every single row!
@@ -1384,6 +1399,8 @@
   * Use **`AsNoTrackingWithIdentityResolution()`** when querying parent-child graphs where multiple child records point to the same parent entity (e.g., 500 OrderItems pointing to 1 Product), preventing duplicate Product objects from bloating RAM.
 
 **⚠️ Likely follow-up**
+**Question:** What happens if you modify an entity loaded with `AsNoTracking()` or `AsNoTrackingWithIdentityResolution()` and call `SaveChangesAsync()`?
+**Answer:** Nothing is written to the database! Because the `ChangeTracker` skipped snapshot creation, EF Core has zero knowledge of the mutated properties. You must either load the entity tracked for write commands or explicitly call `_db.Attach(entity)` / `_db.Update(entity)` before `SaveChangesAsync()`.
 
 * **✅ Senior Production Code:**  
   ```csharp
@@ -1404,7 +1421,7 @@
 **Global query filter** is a LINQ predicate automatically appended to database queries for an entity type.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "We implement multi-tenancy and **soft delete** mechanisms using a **global query filter**—a LINQ expression configured in OnModelCreating that EF Core automatically injects into every query. For soft deletes, the filter appends IsDeleted equals false; for multi-tenancy, it appends TenantId equals currentTenantId to enforce strict **tenant isolation**. Because the filter applies universally across queries, developers cannot accidentally leak deleted or other tenants' data. For administrative reporting or restoring soft-deleted records, we explicitly bypass the filter using **IgnoreQueryFilters** on specific LINQ queries."
+  > "We implement multi-tenancy and **soft delete** mechanisms using a **global query filter**—a LINQ expression configured in `OnModelCreating` that EF Core automatically injects into every query. For soft deletes, the filter excludes rows marked deleted; for multi-tenancy, it filters `TenantId` to match the active request tenant for strict **tenant isolation**. Because the filter applies universally across queries, developers cannot accidentally leak deleted or other tenants' data. For administrative reporting or restoring soft-deleted records, we explicitly bypass the filter using **IgnoreQueryFilters**—always re-applying explicit tenant checks manually whenever bypassed."
 **🧠 Memory hook**
   * Like placing a permanent polarized lens on a camera. Every single photo taken automatically filters out glare without the photographer having to remember to adjust the lens for every shot!
 
@@ -1455,6 +1472,8 @@
     > "For example, in our multi-tenant SaaS application with 50 corporate clients, relying on developers to manually write `.Where(x => x.TenantId == tenantId)` was an unacceptable security risk. We implemented EF Core Global Query Filters in `OnModelCreating`, which automatically injected tenant isolation and soft-delete predicates into every single generated SQL query, guaranteeing zero cross-tenant data leaks by design."
 
 **⚠️ Likely follow-up**
+**Question:** What dangerous security bug happens when a developer calls `.IgnoreQueryFilters()` to read soft-deleted rows in a multi-tenant table?
+**Answer:** Calling `.IgnoreQueryFilters()` disables **all** global query filters configured on that entity type—not just `!IsDeleted`, but also `TenantId == _tenantProvider.GetCurrentTenantId()`! Always append `.Where(o => o.TenantId == currentTenantId)` explicitly whenever using `.IgnoreQueryFilters()`.
 
 * **✅ Senior Implementation:**  
   ```csharp
@@ -1549,6 +1568,8 @@
   * Exceptions should be strictly reserved for *exceptional*, unexpected system failures (database down, disk full), never for predictable user inputs like "Invalid Password" or "Insufficient Balance".
 
 **⚠️ Likely follow-up**
+**Question:** How should the API controller translate a failed `Result<T>` into standard HTTP responses?
+**Answer:** Map expected domain error categories in `Result<T>` at the endpoint boundary into standardized RFC 9457 **`ProblemDetails`** (`400 Bad Request` for validation, `404 Not Found`, or `409 Conflict`)—keeping business logic exception-free while returning consistent HTTP contracts to callers.
 
 * **✅ Senior Result Pattern:**  
   ```csharp
@@ -1569,17 +1590,17 @@
 **Idempotency key** is a unique client request token preventing duplicate processing of financial transactions.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "In financial Web APIs, network retries and **at-least-once delivery** risk duplicate billing. We enforce safety using the **idempotency key** pattern. When a request arrives, middleware extracts the client key and acquires a Redis **distributed lock** to prevent concurrent duplicate execution. If another request arrives with the same key while running, we return 409 Conflict. Once payment finishes, the API saves the final response in Redis. Subsequent requests with identical keys bypass business logic entirely and return the cached API response immediately, guaranteeing safe retries."
+  > "In financial Web APIs, network retries and **at-least-once delivery** risk duplicate billing. We enforce safety using the **idempotency key** pattern. When a request arrives, middleware extracts the client key and acquires an atomic Redis **distributed lock** (`SET NX PX`) to serialize concurrent duplicate execution—returning `409 Conflict` if another call is still in-flight. Once committed inside a single ACID SQL transaction paired with a `UNIQUE` constraint on `IdempotencyKey`, the API stores the completed payload. Subsequent retries bypass business logic entirely and replay the cached response immediately."
 **🧠 Memory hook**
   * Like a cinema ticket booking window where each customer receives a unique token slip.
   * If a customer drops their money, panics, and asks the clerk again 2 seconds later with the same token slip, the clerk looks up the token and says: *\"Your seat is already booked, here is your existing ticket receipt!\"*
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Idempotency key** — unique request identifier supplied by clients to deduplicate incoming transactions
-- ⭐ **Distributed lock** — synchronization lock coordinated across distributed nodes using Redis RedLock
+- ⭐ **Distributed lock** — atomic Redis lease (`SET NX PX`) or Redlock preventing concurrent duplicate in-flight execution
 - ⭐ **At-least-once delivery** — messaging guarantee where retries can result in duplicate message arrival
 - **409 Conflict** — HTTP status returned when duplicate in-flight requests arrive concurrently
-- **Cached API response** — storing completed response payloads in Redis to replay duplicate requests
+- **Cached API response** — storing completed response payloads in SQL/Redis to replay duplicate requests
 
 **💻 Code**
   * **Scenario:** Swiggy / Flipkart checkout payment endpoint processing ₹5,000 order checkouts under flaky 4G network conditions. A customer clicks "Pay Now", their network drops, and their mobile app auto-retries the request 3 times with the same idempotency key `d3b07384d113`.
@@ -1615,20 +1636,21 @@
                 return Ok(JsonSerializer.Deserialize<OrderResponse>(existing.ResponsePayload));
 
             // 3. TIER 2: Execute within single ACID transaction with UNIQUE CONSTRAINT on IdempotencyKey
-            using var tx = await _db.Database.BeginTransactionAsync();
+            await using var tx = await _db.Database.BeginTransactionAsync();
             var order = new Order { Id = Guid.NewGuid(), Total = request.Total };
+            var responseDto = new OrderResponse(order.Id, order.Total, "Created");
             _db.Orders.Add(order);
-            
+
             _db.IdempotentRequests.Add(new IdempotentRequest 
             { 
                 Key = idempotencyKey, 
-                ResponsePayload = JsonSerializer.Serialize(order) 
+                ResponsePayload = JsonSerializer.Serialize(responseDto) 
             });
 
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 
-            return CreatedAtAction(nameof(Checkout), new { id = order.Id }, order);
+            return Created($"/api/orders/{order.Id}", responseDto);
         }
         finally
         {
@@ -1637,11 +1659,11 @@
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "For example, in our payment checkout service handling thousands of retries during flash sales, relying on in-memory checks resulted in double charges across our 10 Kubernetes pods. We implemented the two-tier Idempotency-Key pattern: an atomic Redis `SETNX` lock with a 30-second TTL to serialize concurrent in-flight retries, backed by a persistent SQL unique constraint on `IdempotencyKey` inside an ACID transaction to guarantee strictly once execution."
+    > "For example, in our payment checkout service handling thousands of retries during flash sales, relying on in-memory checks resulted in double charges across our 10 Kubernetes pods. We implemented the two-tier Idempotency-Key pattern: an atomic Redis `SET NX` lease with a 30-second TTL to serialize concurrent in-flight retries, backed by a persistent SQL unique constraint on `IdempotencyKey` inside an ACID transaction so even if Redis restarts or a lease expires, SQL guarantees at-most-once billing."
 
 **⚠️ Likely follow-up**
-
-* **✅ Senior Production Code Pattern:**  
+**Question:** What if a buggy client sends two *different* order amounts under the same `Idempotency-Key`? And why back Redis with a SQL unique constraint?
+**Answer:** Store a SHA-256 hash of the canonical request payload alongside the key—if a retry arrives with an identical key but a different payload hash, fail fast with `422 Unprocessable Entity` (or `400`). The SQL `UNIQUE` constraint acts as the durable source of truth if the 30s Redis TTL expires during a GC pause or Redis failover.
   ```csharp
   [HttpPost("checkout")]
   public async Task<IActionResult> Checkout(
@@ -1668,18 +1690,19 @@
               return Ok(JsonSerializer.Deserialize<OrderResponse>(existing.ResponsePayload));
 
           // 3. Execute business logic & save within single ACID transaction
-          using var tx = await _db.Database.BeginTransactionAsync();
+          await using var tx = await _db.Database.BeginTransactionAsync();
           var order = new Order { Id = Guid.NewGuid(), Total = request.Total };
+          var responseDto = new OrderResponse(order.Id, order.Total, "Created");
           _db.Orders.Add(order);
           _db.IdempotentRequests.Add(new IdempotentRequest 
           { 
               Key = idempotencyKey, 
-              ResponsePayload = JsonSerializer.Serialize(order) 
+              ResponsePayload = JsonSerializer.Serialize(responseDto) 
           });
           await _db.SaveChangesAsync();
           await tx.CommitAsync();
 
-          return CreatedAtAction(nameof(Checkout), new { id = order.Id }, order);
+          return Created($"/api/orders/{order.Id}", responseDto);
       }
       finally
       {
@@ -1694,7 +1717,7 @@
 
 ## Section 6: High-Frequency Analytical T-SQL Queries
 
-### Q20 (Asked at 95% of Indian MNCs): "Write a query to find the Nth Highest Salary from the Employee table. Explain why `DENSE_RANK()` is preferred over `RANK()`."
+### Q20 (Classic Indian MNC SQL Screen): "Write a query to find the Nth Highest Salary from the Employee table. Explain why `DENSE_RANK()` is preferred over `RANK()`."
 
 * **Why Interviewers Ask It:** The universal litmus test query in Indian technical interviews.
 
@@ -1702,7 +1725,7 @@
 **DENSE_RANK** is a ranking window function assigning consecutive rank numbers without skipping ranks on ties.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "The standard method for finding the Nth highest value uses a **CTE**—a Common Table Expression defining a temporary named query. Inside the CTE, I invoke **DENSE_RANK**—a specialized **window function** assigning sequential rankings across ordered salary rows. Unlike RANK which introduces gaps after tied salaries, DENSE_RANK assigns identical ranks to matching values and increments consecutively, ensuring Rank 2 always exists. Filtering the CTE with WHERE RankNum equals N returns the exact salary tier. Adding PARTITION BY calculates the Nth highest value per department."
+  > "The standard method for finding the Nth highest value uses a **CTE**—a Common Table Expression defining a temporary named query. Inside the CTE, I invoke **DENSE_RANK**—a specialized **window function** assigning sequential rankings across ordered salary rows. Unlike `RANK`, which leaves gaps after tied salaries, `DENSE_RANK` assigns identical ranks to matching values and increments consecutively, ensuring Rank 2 always exists. Filtering the CTE where the computed rank matches `N` returns the exact salary tier, and adding `PARTITION BY` computes the Nth highest salary per department."
 **🧠 Memory hook**
   * Think of school examination ranks:
   * If two students tie for 1st rank with 99% marks, the next student with 98% is 2nd rank (`DENSE_RANK`). If you used `RANK()`, the next student would be bumped to 3rd rank, skipping 2nd rank entirely!
@@ -1715,6 +1738,8 @@
 - **RANK** — ranking function producing gaps in sequence when ties occur
 
 **⚠️ Likely follow-up**
+**Question:** What does this query return if the table has fewer than `N` distinct salaries, and how would you return `NULL` explicitly?
+**Answer:** It returns zero rows; wrap the filtered `SELECT` in `MAX(Salary)` or an `ISNULL((SELECT DISTINCT ...), NULL)` expression if a single `NULL` row is required. Never use raw `OFFSET @N-1` without deduplicating ties first!
 
 * **✅ The Golden Query:**  
   ```sql
@@ -1768,7 +1793,7 @@
 **ROW_NUMBER** is a window function assigning sequential integer numbers to rows within a partition.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "To delete duplicate rows from a table lacking a primary key, I use a **CTE** combined with **ROW_NUMBER**—a window function assigning sequential integers to rows. In the CTE, I specify **PARTITION BY** across all natural key columns, ordering by an arbitrary tie-breaker. This assigns row number one to the first instance while duplicates receive row numbers two and above. In SQL Server, deleting directly from the CTE with WHERE RowNum is greater than one deletes the duplicate rows from the underlying physical table cleanly in one pass."
+  > "To delete duplicate rows while keeping the earliest record, I use a **CTE** combined with **ROW_NUMBER**—a window function assigning sequential integers to rows. Inside the CTE, I specify **PARTITION BY** across the duplicate natural key columns and order by `EmployeeId` ascending so the lowest ID receives row number 1 while duplicates get numbered 2 and above. In SQL Server, issuing a `DELETE` directly against that CTE for rows numbered above 1 removes duplicate records from the base table cleanly in one set-based pass."
 **🧠 Memory hook**
   * Like sorting customer records into labeled envelopes by email address.
   * Within each envelope, you number the slips from oldest to newest (1, 2, 3...), and instruct an assistant to shred every slip numbered 2 or higher!
@@ -1781,6 +1806,8 @@
 - **DELETE from CTE** — SQL capability directly deleting underlying base table rows through CTEs
 
 **⚠️ Likely follow-up**
+**Question:** How do you prevent lock escalation and transaction log bloat if the table has 5 million duplicate rows in production?
+**Answer:** Never delete millions of rows in one giant statement (it crosses the 5,000-lock escalation threshold into a table lock). Batch it in a `WHILE` loop with `DELETE TOP (4000) FROM DuplicatesCTE WHERE RowNum > 1` and a brief pause between batches.
 
 * **✅ The Senior Query (Using CTE + `ROW_NUMBER()`):**  
   ```sql
@@ -1852,6 +1879,8 @@
 - **Window aggregation** — calculating aggregate functions across defined window partitions
 
 **⚠️ Likely follow-up**
+**Question:** Why did you include `TransactionId` in `ORDER BY TransactionDate, TransactionId` inside the `OVER` clause?
+**Answer:** To enforce a **deterministic tie-breaker**! If two transactions occur on the exact same `TransactionDate`, ordering by date alone makes row sequence non-deterministic between runs, causing fluctuating intermediate `RunningBalance` numbers even when using `ROWS BETWEEN`.
 
 * **✅ The Query:**  
   ```sql
@@ -1908,19 +1937,21 @@
 **Gaps-and-Islands** means grouping consecutive sequential records together by detecting sequence discrepancies.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Finding users with three or more consecutive login days is the classic **Gaps-and-Islands** challenge. We solve it by subtracting a **DENSE_RANK** sequence from the distinct login date using **DATEADD**—a date manipulation function computing date offsets. Because consecutive dates and sequential rank numbers increase at identical rates, their difference yields a constant base date for every contiguous streak. We group by UserID and this calculated island date, applying HAVING COUNT greater than or equal to three to filter users meeting the consecutive login threshold."
+  > "Finding users with three or more consecutive login days is the classic **Gaps-and-Islands** challenge. We solve it by subtracting a **DENSE_RANK** sequence—ordered by login date per user—from the login date itself using **DATEADD**. Because consecutive dates and sequential `DENSE_RANK` numbers increase by 1 per day, subtracting them produces a constant anchor date for every contiguous streak—even if a user logs in multiple times on the same day. Grouping by `UserId` and that calculated island date with `HAVING COUNT(DISTINCT LoginDate) >= 3` returns all qualifying streaks in one set-based pass."
 **🧠 Memory hook**
   * Imagine walking forward 1 day on a calendar while counting `1, 2, 3...`.
   * Since both your calendar date and your step count increase at the exact same pace, `Date - StepCount` stays locked on the exact same starting day! The moment you skip a day, the difference jumps to a new anchor date.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Gaps-and-Islands** — relational querying pattern grouping contiguous sequences and identifying missing intervals
-- ⭐ **DENSE_RANK** — window function providing gapless ranking across consecutive login dates
+- ⭐ **DENSE_RANK** — window function providing gapless per-day ranking across consecutive login dates
 - ⭐ **DATEADD** — date manipulation function subtracting ranking offsets to generate grouping islands
 - **Island grouping** — technique creating identical group identifiers for continuous consecutive date streaks
 - **HAVING COUNT** — aggregation clause filtering groups by minimum consecutive day thresholds
 
 **⚠️ Likely follow-up**
+**Question:** What breaks if a user logs in 5 times on the *same* day and you use `ROW_NUMBER()` without `DISTINCT`?
+**Answer:** `ROW_NUMBER()` increments 5 times on that single day (`1..5`), shifting the anchor date and splitting a valid streak! Using `DENSE_RANK() OVER (PARTITION BY UserId ORDER BY CAST(LoginDate AS DATE))` (or deduplicating with `SELECT DISTINCT` first) keeps same-day logins anchored together.
 
 * **✅ The Senior Query (Difference-of-Dates Technique):**  
   ```sql
@@ -1932,8 +1963,9 @@
       SELECT 
           UserId,
           LoginDate,
-          -- Key Trick: (LoginDate - RowNum) produces the SAME constant date for consecutive streaks!
-          DATEADD(day, -ROW_NUMBER() OVER(PARTITION BY UserId ORDER BY LoginDate), LoginDate) AS IslandGroup
+          -- Key Trick: (LoginDate - Sequence) produces the SAME constant date for consecutive streaks!
+          -- Note: DENSE_RANK() also works directly on raw rows without DISTINCT!
+          DATEADD(day, -DENSE_RANK() OVER(PARTITION BY UserId ORDER BY LoginDate), LoginDate) AS IslandGroup
       FROM DistinctLogins
   )
   SELECT 
@@ -1966,8 +1998,8 @@
         SELECT 
             UserId, 
             LoginDate,
-            -- If LoginDate is continuous, subtracting RowNum yields a constant date (Island Key)!
-            DATEADD(DAY, -ROW_NUMBER() OVER(PARTITION BY UserId ORDER BY LoginDate), LoginDate) AS IslandGroupKey
+            -- If LoginDate is continuous, subtracting DENSE_RANK yields a constant date (Island Key)!
+            DATEADD(DAY, -DENSE_RANK() OVER(PARTITION BY UserId ORDER BY LoginDate), LoginDate) AS IslandGroupKey
         FROM DistinctLogins
     ),
     StreakAggregates AS (
@@ -1985,7 +2017,7 @@
     WHERE ConsecutiveDays >= 3;
     ```
   * **🗣️ What to Say in the Interview:**  
-    > "This is the classic Gaps and Islands problem. The senior set-based technique is the Difference-of-Dates method: when daily logins are consecutive, subtracting the sequential `ROW_NUMBER()` from the `LoginDate` yields a constant anchor date that acts as an island grouping key. Grouping by this key aggregates 12 million login events into 3-day streak winners in under 6 seconds."
+    > "This is the classic Gaps and Islands problem. The senior set-based technique is the Difference-of-Dates method: when daily logins are consecutive, subtracting `DENSE_RANK()` (or `ROW_NUMBER()` after `DISTINCT`) from `LoginDate` yields a constant anchor date that acts as an island grouping key. Grouping by this key aggregates 12 million login events into 3-day streak winners in under 6 seconds."
 
 ---
 
@@ -2009,6 +2041,8 @@
 - **MAXRECURSION** — query hint controlling maximum recursion levels to prevent infinite loops
 
 **⚠️ Likely follow-up**
+**Question:** How can you detect and stop cyclic hierarchies cleanly *before* SQL Server throws a `MAXRECURSION` Error 530?
+**Answer:** Track visited IDs in a comma-delimited path column (`',' + CAST(EmployeeId AS VARCHAR(MAX)) + ','`) and guard the recursive join with `AND h.IdPath NOT LIKE '%,' + CAST(e.EmployeeId AS VARCHAR(20)) + ',%'` so cycles terminate gracefully instead of failing at runtime.
 
 * **✅ The Senior Query:**  
   ```sql
@@ -2080,22 +2114,24 @@
 * **Why Interviewers Ask It:** A core database internals question asked at top investment banks.
 
 **⚡ One-line answer**
-**B-tree index** is a balanced hierarchical tree organizing index pages into Root, Intermediate, and Leaf levels.
+**8KB data page** means SQL Server's fundamental 8,192-byte storage unit containing a 96-byte header, data rows, and reverse slot offset array.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "In SQL Server, indexes use a **B-tree index** structure providing logarithmic search complexity across Root, Intermediate, and Leaf pages. Root and Intermediate pages store key boundaries guiding seeks. In clustered indexes, the **leaf page** contains actual table data rows; in non-clustered indexes, leaf pages hold index keys and row pointers. In heap tables lacking clustered indexes, updating rows with larger data forces the engine to leave a **forwarding record**—a pointer redirecting lookups to a new page, causing severe disk I/O fragmentation."
+  > "An **8KB data page** holds 8,192 bytes: a **96-byte page header** storing metadata like page ID and LSN, **8,096 usable bytes** of row payloads (max 8,060 bytes per inline row), and a reverse **slot offset array** at the bottom tracking row positions in logical key order. In a **clustered index**, leaf pages store physical rows sorted by the clustered key. Inserting random `NEWID()` GUIDs targets already-full historical pages, forcing SQL Server to trigger constant **page splits**—allocating a new page, moving half the rows, bloating transaction logs, and causing heavy index fragmentation. Always use sequential keys like `BIGINT IDENTITY` or `NEWSEQUENTIALID()`."
 **🧠 Memory hook**
   * Imagine a shelf with books in alphabetical order. If someone hands you a book titled "M", but the shelf is full, you are forced to take half the books off the shelf, buy a new shelf, and reorganize. That is a **Page Split**!
   * Sequential IDs (`BIGINT IDENTITY` or sequential GUIDs) simply append to the end without disturbing existing pages.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **B-tree index** — balanced multi-level tree index providing logarithmic search efficiency on disk
-- ⭐ **Leaf page** — bottom index level containing actual rows or row pointers
-- ⭐ **Forwarding record** — pointer on heap pages redirecting to expanded rows
-- **Root page** — entry page at top of B-tree guiding seeks
-- **Intermediate page** — navigation level pages directing seeks between root and leaf tiers
+- ⭐ **8KB data page** — fundamental 8,192-byte SQL Server storage unit (96-byte header + 8,096 payload/slot bytes)
+- ⭐ **Page split** — allocating a new page and moving ~50% of rows when inserting into a full clustered page
+- ⭐ **Slot offset array** — 2-byte reverse array at the bottom of a page indexing physical row offsets
+- **Clustered index** — B-tree index storing actual table data rows in leaf pages sorted by key
+- **NEWSEQUENTIALID()** — OS-generated sequential GUID avoiding mid-page splits during clustered inserts
 
 **⚠️ Likely follow-up**
+**Question:** What is the difference between **8,096** and **8,060** bytes on an 8 KB data page?
+**Answer:** Total usable space after the 96-byte page header is **8,096 bytes** (shared between data rows and the 2-byte-per-row slot offset array), whereas the maximum size of a **single** fixed/inline row payload is **8,060 bytes** (leaving room for overhead/slot array). For hot inserts, keep `BIGINT IDENTITY` (8 bytes) as the clustered key and store random UUIDs in a secondary unique index!
 
 **💻 Code**
   * **Scenario:** High-throughput Payment Gateway (Razorpay / PayU) inserting 8,000 payment transaction records/sec into a `Transactions` table.
@@ -2124,7 +2160,7 @@
     ON dbo.Transactions (PublicTransactionGuid);
     ```
   * **🗣️ What to Say in the Interview:**  
-    > "An 8 KB data page has 8,060 usable bytes. A clustered index physically sorts pages by key. Inserting random `NEWID()` GUIDs forces SQL Server to insert rows into random historical pages that are already full, triggering constant 50% Page Splits, massive transaction log overhead, and shattered Buffer Pool cache efficiency. Using a sequential `BIGINT IDENTITY` or `NEWSEQUENTIALID()` appends rows to the final page with 0 page splits."
+    > "An 8 KB data page has 8,096 usable bytes (8,060 max for a single row) after its 96-byte header. A clustered index physically sorts leaf pages by key. Inserting random `NEWID()` GUIDs forces SQL Server to insert rows into random historical pages that are already full, triggering constant 50% Page Splits, massive transaction log overhead, and shattered Buffer Pool cache efficiency. Using a sequential `BIGINT IDENTITY` or `NEWSEQUENTIALID()` appends rows to the final page cleanly with virtually zero mid-tree page splits."
 
 ---
 
@@ -2202,8 +2238,10 @@
 - **Leaf level** — bottom tier of index B-trees where fill factor percentages apply
 
 **⚠️ Likely follow-up**
+**Question:** Does SQL Server keep `FILLFACTOR = 80` enforced permanently on subsequent `INSERT`s?
+**Answer:** No! `FILLFACTOR` is applied **only** when the index is created, rebuilt, or reorganized. Once live traffic inserts rows into that 20% free headroom, pages fill up to 100% naturally until your next scheduled maintenance job!
 
-* **✅ Senior Production Rule:** Leave `FILLFACTOR` at 100% (or 0) by default; apply 80-90% strictly on specific tables with high random insert patterns.
+* **✅ Senior Production Rule:** Leave `FILLFACTOR` at 100% (or 0) by default; apply 80-90% strictly on specific tables with high random insert/update expansion patterns.
 
 **💻 Code**
   * **Scenario:** High-concurrency Banking Customer Profile table with 2,000 mid-table updates/sec to customer phone numbers and KYC addresses.
@@ -2211,7 +2249,7 @@
     ```sql
     -- ❌ BAD: Default FILLFACTOR = 0 (100% full pages) on a heavily updated table!
     ALTER INDEX ALL ON dbo.CustomerProfiles REBUILD WITH (FILLFACTOR = 100);
-    -- Every time an updated address expands row size beyond 8,060 bytes,
+    -- Every time an updated variable-width address expands a row so it no longer fits on the packed 8KB page,
     -- SQL Server splits the 8KB page 50/50, generating 450 page splits/sec during peak hours!
     ```
   * **✅ Senior Production Configuration (The Fix):**
@@ -2234,7 +2272,7 @@
 **Index Reorganize** is an online operation defragmenting leaf pages in place without exclusive locks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Index maintenance strategy depends on fragmentation severity. **Index Reorganize** runs strictly online: it defragments leaf pages in-place and compacts space without acquiring heavy locks, making it safe for production hours on fragmentation between five and thirty percent. For fragmentation exceeding thirty percent, I perform an **Index Rebuild**—dropping and recreating the index entirely, updating statistics, and restoring fill factor. While Rebuild can run with ONLINE equals ON in Enterprise edition, standard rebuilds acquire a **schema lock**, blocking all concurrent reads and writes."
+  > "Index maintenance strategy depends on fragmentation severity. **Index Reorganize** runs strictly online: it defragments leaf pages in-place and compacts space without acquiring heavy locks, making it safe for production hours on fragmentation between ten and thirty percent—though it does not update statistics. For fragmentation exceeding thirty percent, I perform an **Index Rebuild**—dropping and recreating the index, updating that index's statistics (though not standalone column statistics), and restoring fill factor. Standard rebuilds acquire a **schema lock**, so in production I specify `ONLINE = ON`."
 **🧠 Memory hook**
   * **Reorganize:** Straightening up and sliding books together on your existing bookshelf during office hours.
   * **Rebuild:** Clearing all books out into the garden, tearing down the bookshelf, and building a brand-new shelf from scratch on Sunday.
@@ -2243,10 +2281,12 @@
 - ⭐ **Index Reorganize** — online maintenance defragmenting leaf pages in place without locks
 - ⭐ **Index Rebuild** — intensive maintenance dropping and recreating entire index structures from scratch
 - ⭐ **Schema lock** — heavy database lock blocking queries during index rebuilds
-- **Defragmentation threshold** — maintenance guidelines recommending reorganize between five and thirty percent fragmentation
+- **Defragmentation threshold** — maintenance guidelines recommending reorganize between ten and thirty percent fragmentation
 - **TempDB allocation** — temporary storage utilized to stage new index structures during rebuilds
 
 **⚠️ Likely follow-up**
+**Question:** Does `ALTER INDEX REBUILD` update **all** statistics on the table (including auto-created single-column statistics)?
+**Answer:** No! `REBUILD` updates only the **index statistics** tied to that index—stale standalone **column statistics** (created automatically on non-indexed `WHERE` columns) are untouched, and `REORGANIZE` never updates statistics at all. Run `UPDATE STATISTICS` separately when column distributions drift!
 
 **💻 Code**
   * **Scenario:** 24/7 Global Trading Platform at Morgan Stanley with a 500,000,000-row `OrderTrades` table requiring weekend index defragmentation with zero downtime.
@@ -2281,7 +2321,7 @@
 **SARGable** means a search argument predicate formatted so the query optimizer can perform index seeks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Writing WHERE YEAR(CreatedDate) equals 2026 destroys query performance because wrapping indexed columns in functions violates **SARGable** rules—making predicates Search Argument Able. When a column is wrapped in a scalar function, the optimizer cannot perform an **index seek**; it is forced to execute an **index scan**—evaluating the function against every single row in the table. In production code reviews, I rewrite non-SARGable functions into explicit date ranges, such as CreatedDate greater than or equal to January 2026, allowing SQL Server to perform immediate index seeks."
+  > "Wrapping `CreatedDate` inside `YEAR(CreatedDate)` destroys query performance because wrapping indexed columns in scalar functions violates **SARGable** rules—making predicates Search Argument Able. When a column is wrapped in a function, the optimizer cannot pre-compute B-tree boundaries for an **index seek**; it falls back to an **index scan**, evaluating `YEAR()` against every single row. In production code reviews, I rewrite function predicates into half-open date ranges (`CreatedDate >= '2026-01-01'` and `< '2027-01-01'`), allowing immediate B-tree index seeks."
 **🧠 Memory hook**
   * Searching a phone directory for names starting with "Sharma" is instant (Index Seek).
   * But searching for "names whose reverse ends in amrahS" forces you to read every single name in the directory from cover to cover (Index Scan)!
@@ -2294,6 +2334,8 @@
 - **Query rewrite** — refactoring non-SARGable conditions into date range boundaries
 
 **⚠️ Likely follow-up**
+**Question:** What other common patterns break SARGability besides `YEAR()`?
+**Answer:** Leading wildcard `LIKE '%foo'`, `ISNULL(Status, 'Pending') = 'Pending'`, implicit data type conversions (passing `NVARCHAR` parameter against a `VARCHAR` column), and `ABS(Amount) > 100`. Always match parameter types and keep the indexed column bare on one side of the operator:
   ```sql
   -- ❌ NON-SARGABLE: Forces full Index Scan on 10,000,000 rows!
   SELECT OrderId FROM Orders WHERE YEAR(CreatedDate) = 2026;
@@ -2348,6 +2390,8 @@
 - **Local variable trick** — decoupling parameter sniffing by assigning parameters to internal local variables
 
 **⚠️ Likely follow-up**
+**Question:** Why shouldn't you blindly add `OPTION (RECOMPILE)` to a 5,000 RPS OLTP stored procedure?
+**Answer:** `OPTION (RECOMPILE)` burns CPU compiling a fresh execution plan on **every single call** and hides historical query telemetry in `sys.dm_exec_query_stats`! Reserve `RECOMPILE` for low-frequency skewed reporting/search queries; for 5,000 RPS OLTP endpoints, use `OPTIMIZE FOR (@Param = '...')`, `OPTIMIZE FOR UNKNOWN`, Query Store plan forcing, or separate specialized procedures for outlier values.
 
 * **✅ The 4 Senior Remedies:**  
   1. **`OPTIMIZE FOR (@Status = 'ACTIVE')`:** Compiles for a specific realistic value.
@@ -2387,27 +2431,29 @@
 * **Why Interviewers Ask It:** Proves whether you can troubleshoot production outages on live SQL servers without relying on third-party UI tools.
 
 **⚡ One-line answer**
-**Dynamic Management Views** is system views providing real-time database engine diagnostics and performance metrics.
+**Dynamic Management Views** are system views providing real-time database engine diagnostics, active blocking state, and query performance metrics.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "To diagnose database performance, we query **Dynamic Management Views**—system views exposing real-time engine metrics. To identify high-CPU queries, I inspect **sys.dm_exec_query_stats**—correlating total worker time and logical reads with SQL text via sys.dm_exec_sql_text and execution plan handles. To detect missing indexes, I query **sys.dm_db_missing_index_details**—reviewing equality columns and expected improvement percentages. Finally, I identify unindexed foreign keys by joining sys.foreign_keys against sys.index_columns, preventing cascading deletes from locking tables and causing massive table scans."
+  > "To diagnose database performance without crashing production with SQL Profiler, we query **Dynamic Management Views**—system views exposing real-time engine metrics. To find live blocking chains immediately, I query **sys.dm_exec_requests** filtered where `blocking_session_id` is non-zero, joining `sys.dm_exec_sql_text`. To find top CPU or I/O offenders, I inspect **sys.dm_exec_query_stats** ordered by average worker time and logical reads. Finally, I check **sys.dm_db_missing_index_details** and unindexed foreign keys to pinpoint high-impact indexing gaps."
 **🧠 Memory hook**
   * The doctor's diagnostic dashboard: `dm_exec_requests` is the stethoscope listening to the heart right now; `dm_exec_query_stats` is the patient's long-term blood report; and missing index DMVs are the diet prescription!
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Dynamic Management Views** — SQL Server views exposing runtime engine diagnostics and statistics
 - ⭐ **sys.dm_exec_query_stats** — DMV tracking execution counts, CPU time, and logical reads
-- ⭐ **sys.dm_db_missing_index_details** — DMV identifying missing index recommendations and expected performance impact
-- **Execution plan handle** — memory pointer extracting cached execution plans via DMV functions
-- **Unindexed foreign keys** — foreign key columns lacking indexes causing table scans
+- ⭐ **sys.dm_exec_requests** — DMV revealing active running queries and real-time `blocking_session_id` chains
+- ⭐ **sys.dm_db_missing_index_details** — DMV identifying missing index recommendations and expected impact
+- **Unindexed foreign keys** — foreign key columns lacking indexes causing cascading table scans
 
 **⚠️ Likely follow-up**
+**Question:** Why never attach SQL Server Profiler in production, and what modern tools do you use instead?
+**Answer:** Classic SQL Profiler attaches synchronous heavy rowsets to the GUI over TDS and can stall high-throughput OLTP servers; use **Extended Events (XEvents)** or **Query Store** (`sys.query_store_runtime_stats`) in production instead.
 
 * **✅ The 3 Production DMV Queries to Memorize:**  
   ```sql
   -- 1. Identify Top 5 Queries Burning the Most CPU
   SELECT TOP 5 
-      qs.total_worker_time / qs.execution_count AS AvgCPU_Microseconds,
+      qs.total_worker_time / NULLIF(qs.execution_count, 0) AS AvgCPU_Microseconds,
       qs.execution_count,
       SUBSTRING(qt.text, (qs.statement_start_offset/2)+1, 100) AS QuerySnippet
   FROM sys.dm_exec_query_stats qs
@@ -2427,7 +2473,7 @@
     ```sql
     -- 1. Identify Top High-CPU Consuming Queries currently cached
     SELECT TOP 5
-        qs.total_worker_time / qs.execution_count AS AvgCpuMicroseconds,
+        qs.total_worker_time / NULLIF(qs.execution_count, 0) AS AvgCpuMicroseconds,
         qs.execution_count,
         SUBSTRING(st.text, (qs.statement_start_offset/2)+1, 
             (((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END) - qs.statement_start_offset)/2) + 1) AS QueryText
@@ -2460,7 +2506,7 @@
 **Deadlock** means two or more transactions permanently blocking each other while waiting for locked resources.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "A cyclic **deadlock** occurs when Transaction A updates Account 1 and attempts to update Account 2, while Transaction B simultaneously updates Account 2 and attempts to update Account 1. Both transactions wait indefinitely on each other's exclusive locks. SQL Server's background monitor detects the cycle and terminates the less expensive transaction as the **deadlock victim**, returning error 1205. We prevent cyclic deadlocks by enforcing strict **lock ordering**—ensuring all application code sorts and accesses account IDs in identical sequential order, or acquiring update locks upfront via UPDLOCK."
+  > "A read-modify-write **deadlock** occurs when two concurrent transactions read the same row under Shared (`S`) locks—which are compatible—and then both try to escalate to an Exclusive (`X`) lock to update it. Neither can acquire `X` because it is blocked by the other's `S` lock, triggering a **lock conversion deadlock** until SQL Server's deadlock monitor kills one as the **deadlock victim** (Error 1205). Adding `WITH (UPDLOCK, ROWLOCK)` acquires an Update (`U`) lock upfront during the read: because `U` locks block other `U` locks immediately, the second writer waits cleanly before reading. (For multi-account transfers, also combine `UPDLOCK` with deterministic **lock ordering**.)"
 **🧠 Memory hook**
   1. **Tx 1:** Reads Account 101 with Shared Lock (`S`). Granted.
   2. **Tx 2:** Reads Account 101 with Shared Lock (`S`). Granted (Shared locks are compatible).
@@ -2469,13 +2515,15 @@
   5. **Deadlock!** SQL Server kills one transaction as the deadlock victim.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Deadlock** — mutual blocking scenario where transactions wait on each other
-- ⭐ **Deadlock victim** — transaction terminated by deadlock monitor to break cycles
-- ⭐ **Lock ordering** — architectural discipline accessing tables in identical sequential order across transactions
-- **UPDLOCK** — table hint acquiring update locks early during reads
-- **1205 error code** — error number indicating transaction termination as deadlock victim
+- ⭐ **Deadlock** — mutual blocking scenario where transactions wait on each other's locks
+- ⭐ **Lock conversion deadlock** — two sessions holding Shared (`S`) locks both blocked waiting to upgrade to Exclusive (`X`)
+- ⭐ **Deadlock victim** — transaction terminated by deadlock monitor to break cycles (Error 1205)
+- **UPDLOCK** — table hint acquiring Update (`U`) locks upfront during reads to serialize intending writers
+- **Lock ordering** — sorting target keys identically across multi-row transactions to avoid AB-BA cycles
 
 **⚠️ Likely follow-up**
+**Question:** Does `UPDLOCK` on its own stop an **AB-BA deadlock** when Transaction 1 transfers from Account `101 -> 202` and Transaction 2 transfers `202 -> 101`?
+**Answer:** Not alone! Even with `UPDLOCK`, Tx1 locks `101` while Tx2 locks `202`, and they still deadlock reaching for the second row. You must **pair `UPDLOCK` with deterministic lock ordering** (always lock the smaller AccountId first).
 
 * **✅ The Senior Fix:**  
   ```sql
@@ -2535,8 +2583,10 @@
 - **Update conflict** — concurrency error thrown under Snapshot Isolation when concurrent updates clash
 
 **⚠️ Likely follow-up**
+**Question:** When is RCSI *not* enough and you need full `SNAPSHOT` isolation (`ALLOW_SNAPSHOT_ISOLATION ON`)?
+**Answer:** RCSI guarantees statement-level consistency, so two `SELECT` statements inside one transaction still see newer commits (`Non-Repeatable Read`). Choose full `SNAPSHOT` isolation when multi-step financial reconciliations need **transaction-level repeatable snapshots** and automatic lost-update detection (throwing Error 3960 write-conflict instead of silently overwriting). Use `WITH NO_WAIT` during maintenance windows before toggling database isolation flags:
   ```sql
-  ALTER DATABASE [TradingDb] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+  ALTER DATABASE [TradingDb] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;
   ```
 
 **💻 Code**
@@ -2550,9 +2600,9 @@
     ```
   * **✅ Senior Production Architecture (The RCSI Fix):**
     ```sql
-    -- ✅ SENIOR FIX: Enable Read Committed Snapshot Isolation at database level
+    -- ✅ SENIOR FIX: Enable Read Committed Snapshot Isolation cleanly during a low-traffic window
     ALTER DATABASE FinancialLedgerDB 
-    SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+    SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;
     -- Readers do NOT take Shared locks! Writers do NOT take locks against readers!
     -- Readers read committed row versions stamped in the TempDB Version Store! Zero blocking!
     ```
@@ -2569,7 +2619,7 @@
 **Lock escalation** is the conversion of numerous fine-grained row locks into a single table lock.
 
 **🗣️ Spoken answer (30–45 seconds)**
-  > "To minimize lock memory overhead, SQL Server performs **lock escalation**—converting individual row or page locks into an exclusive **table lock** once a single statement acquires approximately five thousand locks. In production, executing DELETE without batches locks the entire table, blocking all concurrent API traffic. To prevent escalation, I implement **batch deletion**—deleting records in chunks of four thousand rows using a WHILE loop with DELETE TOP (4000). This keeps lock counts safely beneath the escalation threshold, allowing concurrent queries to run unhindered."
+  > "To minimize lock memory overhead, SQL Server performs **lock escalation**—converting thousands of individual row or page locks into a coarse Shared (`S`) or Exclusive (`X`) **table lock** once a single statement acquires roughly five thousand locks on an object. In production, executing a monolithic `DELETE` escalates to an `X` table lock, blocking all concurrent API traffic. To prevent escalation, I implement **batch deletion**—deleting records in chunks of two to four thousand rows using a `WHILE` loop with `DELETE TOP (2000)`. This keeps lock counts beneath the threshold, letting concurrent OLTP queries run smoothly."
 **🧠 Memory hook**
   * A librarian putting a "Closed for Maintenance" padlock on the entire library front door because one student checked out 5,000 books at once!
 
@@ -2651,6 +2701,8 @@
 - **RangeX-X** — exclusive key-range lock protecting intervals during row updates or deletions
 
 **⚠️ Likely follow-up**
+**Question:** What happens under `SERIALIZABLE` isolation if there is **no index** on `BranchId`?
+**Answer:** SQL Server cannot place fine-grained Key-Range (`RangeS-S`) locks without an index key to range over—so it acquires a **table-wide Shared (`S`) lock** (or scans and locks every row/range in the clustered index), blocking *every* `INSERT` or `UPDATE` anywhere in the `CustomerAccounts` table until your transaction commits! Always index predicates queried under `SERIALIZABLE`.
 
 **💻 Code**
   * **Scenario:** Bank VIP Account Balance Audit: financial compliance requires that verifying an account balance inside a transaction guarantees zero Phantom Reads and zero Non-Repeatable Reads.

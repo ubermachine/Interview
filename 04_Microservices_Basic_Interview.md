@@ -27,10 +27,10 @@
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro*
 
 **⚡ One-line answer**
-**Microservices** means autonomous services organized around business domains with private databases, whereas a monolith runs in one single process.
+**Microservices** are autonomous, independently deployable services organized around business domains with private databases, whereas a monolith runs as one process.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **monolith** is a single process running all application features on a shared database. In contrast, **microservices** are autonomous, independently deployable services organized around business domains. Each microservice encapsulates a **bounded context**, which is an autonomous domain boundary isolating models and logic. We enforce **database-per-service**, meaning private data persistence owned exclusively by one service. This guarantees **loose coupling**, where services interact solely through published network contracts, giving teams true deployment autonomy without cross-service schema lock-in.
+A **monolith** is a single process running all application features on a shared database. In contrast, **microservices** are autonomous, independently deployable services organized around business domains. Each service owns a **bounded context**, an explicit domain boundary that isolates its models and business rules. We enforce **database-per-service**, giving each service exclusive ownership of its tables. This creates **loose coupling**, where services communicate only through published APIs or events, so teams can deploy independently without cross-service schema lock-in.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Monolith** — single deployable process running all application features
@@ -80,10 +80,10 @@ Independent microservices communicate across network sockets via TCP or HTTP/2 r
 *Commonly asked at: Wells Fargo, Barclays, Infosys, Capgemini*
 
 **⚡ One-line answer**
-**Database-per-service** means each microservice exclusively owns its private database to prevent coupling and ensure independent schema migrations.
+**Database-per-service** is a pattern where each microservice exclusively owns its private database to prevent coupling and allow independent schema migrations.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **database-per-service** pattern means a private persistence store owned exclusively by one microservice without external access. Sharing tables causes tight coupling and lock contention. Enforcing private persistence enables **schema evolution**, which is altering database structures without breaking external calling services. It also unlocks **polyglot persistence**, the practice of selecting specialized storage engines tailored for specific domain requirements like relational or document stores. To assemble cross-service views, we use **API composition**, assembling client responses in memory across multiple service endpoints without direct database joins.
+Under the **database-per-service** pattern, each microservice owns a private persistence store with no direct external access. Sharing tables creates tight schema coupling and cross-team lock contention. Private databases allow independent **schema evolution**, letting a team alter tables without breaking external callers. They also enable **polyglot persistence**, so each service picks the best storage engine—such as PostgreSQL for orders or Redis for sessions. When a UI needs combined data, we use **API composition** to merge responses in memory or maintain pre-joined read views.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Database-per-service** — private persistence store owned exclusively by one microservice
@@ -120,7 +120,7 @@ A: Join data in memory using parallel API calls [API composition] or stream chan
 | Consistency | Eventual consistency required | Immediate relational ACID guarantees |
 
 **🔬 Under the hood (optional)**
-Enforcing a database boundary eliminates cross-database transactions. Queries cannot hold shared lock latches across tables owned by different teams. This removes connection pool contention on the database engine and isolates memory buffer cache allocation to one bounded context.
+Enforcing a database boundary eliminates cross-database transactions. Queries cannot hold shared locks across tables owned by different teams. This removes connection pool contention on a shared database engine and isolates buffer cache memory to one bounded context.
 
 ---
 
@@ -128,13 +128,13 @@ Enforcing a database boundary eliminates cross-database transactions. Queries ca
 *Commonly asked at: Morgan Stanley, Amazon, Swiggy, Wells Fargo*
 
 **⚡ One-line answer**
-**Two-Phase Commit** is a distributed consensus protocol holding database locks across network boundaries, causing latency amplification and coordinator bottlenecks.
+**Two-Phase Commit** is a blocking atomic commitment protocol that holds database locks across network boundaries, causing latency amplification and coordinator bottlenecks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Two-Phase Commit** is a distributed consensus protocol executing prepare and commit phases synchronously across nodes. It is avoided because it holds distributed locks across the network during both phases. This causes **latency amplification**, which is compounding round-trip network delays across multiple remote participants. A slow participant or **coordinator failure**, a crash freezing participant locks indefinitely, leads to **connection starvation**, depleting database connection pools. Modern distributed architectures avoid cross-network locking entirely, choosing **eventual consistency**, where data replicas converge over time through asynchronous messaging.
+**Two-Phase Commit** is a blocking atomic commitment protocol, not a fault-tolerant consensus protocol like Paxos or Raft. It runs prepare and commit phases synchronously across databases. In a monolith, one database acquires and releases locks in microseconds. Across microservices, holding locks over network Phase 1 to Phase 2 freezes both databases if a **coordinator failure** happens mid-flight. That causes **latency amplification** from extra network round-trips and **connection starvation** as pools fill up. Modern systems avoid network locks and use **eventual consistency**, where replicas converge over time via asynchronous messaging.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Two-Phase Commit** — distributed consensus protocol executing prepare and commit phases synchronously
+- ⭐ **Two-Phase Commit** — blocking atomic commitment protocol executing prepare and commit phases synchronously
 - ⭐ **Latency amplification** — compounding round-trip network delays across multiple remote participants
 - ⭐ **Eventual consistency** — data replicas converging to a consistent state over time
 - **Coordinator failure** — crash of central coordinator freezing participant locks indefinitely
@@ -165,13 +165,13 @@ A: Distributed architectures use ordered local transactions [Saga pattern]. Each
 | Attribute | Two-Phase Commit (2PC) | Saga Pattern |
 | :--- | :--- | :--- |
 | Locking | Distributed network row locks | Local database transactions only |
-| Consistency | Immediate ACID consistency | Eventual BASE consistency |
+| Consistency | Immediate ACID consistency | BASE / Eventual consistency |
 | Availability | Low during network partitions | High system availability |
 | Throughput | Severely limited by latency | High parallel message throughput |
 | Failure Handling | Synchronous coordinator rollback | Asynchronous compensating transactions |
 
 **🔬 Under the hood (optional)**
-Under 2PC, each participant writes a commit record to its write-ahead log during the prepare phase. The database retains in-doubt exclusive locks on affected rows until the coordinator sends the final commit message, blocking concurrent transactions on those storage pages.
+Under 2PC, each participant writes a prepare (ready) record to its write-ahead log during Phase 1, not a commit record. The database holds in-doubt exclusive locks on affected rows until the coordinator sends the Phase 2 commit or abort decision and the participant writes the final commit record, blocking concurrent transactions on those rows.
 
 ---
 
@@ -179,21 +179,21 @@ Under 2PC, each participant writes a commit record to its write-ahead log during
 *Commonly asked at: Swiggy, Flipkart, Walmart, JPMorgan*
 
 **⚡ One-line answer**
-**Saga** means a cross-service transaction coordinated as local steps with compensating rollbacks on failure.
+**Saga** is a pattern that coordinates a cross-service workflow as ordered local transactions with compensating transactions on failure.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **Saga** means a cross-service transaction coordinated as local steps with compensating rollbacks. In **choreography**, which is decentralized coordination where services autonomously publish and listen to events, there is no single controller. In **orchestration**, a central coordinator using a dedicated workflow state machine commands participants directly. If a step fails, the saga executes a **compensating transaction**, an explicit semantic undo operation reversing a previously committed local step. Orchestration is preferred for complex enterprise workflows because it provides centralized status visibility and avoids circular event loops.
+A **Saga** coordinates a cross-service business process as local database steps with compensating actions on failure. In **choreography**, services react to a chain of domain events with no central controller. In **orchestration**, one central coordinator uses a workflow state machine to command each participant step. If a later step fails, the saga runs a **compensating transaction**, a forward semantic undo that reverses an earlier committed step. In a payment or order workflow, orchestration is preferred because it gives one clear view of workflow state and avoids tangled event loops.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Saga** — cross-service transaction coordinated as local steps with compensating rollbacks
-- ⭐ **Orchestration** — centralized coordination using a dedicated workflow state machine
-- ⭐ **Choreography** — decentralized coordination where services autonomously publish and listen to events
-- **Compensating transaction** — semantic undo operation reversing a previously committed local step
+- ⭐ **Saga** — cross-service workflow coordinated as local steps with compensating transactions
+- ⭐ **Orchestration** — centralized coordination using one workflow state machine
+- ⭐ **Choreography** — decentralized coordination where services react to a chain of events
+- **Compensating transaction** — forward semantic undo operation reversing a previously committed local step
 - **State machine** — centralized component tracking execution status and compensation steps
 - **Idempotent retry** — repeating operations safely without duplicate business side effects
 
 **🧠 Memory hook**
-Choreography is a chaotic WhatsApp trip group where everyone texts updates; orchestration is a professional tour manager directing every booking step.
+**O**rchestration has **O**ne central conductor (a tour manager booking each step), while **Ch**oreography is a **Ch**ain of events (a group chat where everyone reacts independently).
 
 **💻 Code**
 ```csharp
@@ -222,7 +222,7 @@ A: Choose decentralized event flows [choreography] for simple two-step workflows
 | Best For | Simple 2 to 3 step flows | Complex multi-step business transactions |
 
 **🔬 Under the hood (optional)**
-Sagas do not provide ACID isolation. Concurrent transactions can read intermediate uncommitted business state. Systems mitigate this using semantic locking flags, such as marking an order status as PendingPayment, preventing other workflows from altering the entity until completion.
+Sagas do not provide ACID isolation. Concurrent transactions can read intermediate committed Saga state. Systems mitigate this using semantic locking flags, such as marking an order status as PendingPayment, preventing other workflows from altering the entity until completion.
 
 ---
 
@@ -230,10 +230,10 @@ Sagas do not provide ACID isolation. Concurrent transactions can read intermedia
 *Commonly asked at: Barclays, TCS, Cognizant, Nagarro*
 
 **⚡ One-line answer**
-**Compensating transaction** means an application-level forward action that semantically reverses a previously committed local transaction.
+**Compensating transaction** is an application-level forward action that semantically reverses a previously committed local transaction.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **database rollback** is a storage engine abort discarding uncommitted write-ahead log operations before a transaction finishes. Once committed, data is permanent. A **compensating transaction** means a forward application action that semantically reverses a committed transaction. Instead of deleting rows, it applies a **semantic undo**, which is a business-level reversal creating compensating records like issuing a customer refund. This approach preserves an immutable **audit trail**, a chronological ledger recording both original charges and reversals, ensuring full financial traceability across microservice boundaries.
+A **database rollback** is a storage-engine abort that discards uncommitted changes before a transaction finishes. Once a transaction commits, the data is durable. A **compensating transaction** is a forward application action that semantically reverses an already committed step. Instead of deleting rows, it performs a **semantic undo**, such as issuing a customer refund or credit note. This preserves an immutable **audit trail**, recording both the original charge and its reversal for financial traceability across microservices.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Compensating transaction** — forward application action that semantically reverses a committed transaction
@@ -272,7 +272,7 @@ A: Sagas must never drop a failed compensating action. The coordinator uses auto
 | Scope | Single physical database | Multiple distributed microservice boundaries |
 
 **🔬 Under the hood (optional)**
-Database engines execute rollbacks by walking undo logs backwards to restore previous page images before releasing locks. Compensating transactions execute standard insert and update SQL statements, acquiring fresh row locks and generating new transaction log sequence numbers.
+Database engines execute rollbacks by discarding uncommitted changes using undo logs or MVCC transaction visibility before releasing locks. Compensating transactions execute standard insert and update SQL statements, acquiring fresh row locks and generating new transaction log sequence numbers.
 
 ---
 
@@ -280,10 +280,10 @@ Database engines execute rollbacks by walking undo logs backwards to restore pre
 *Commonly asked at: PhonePe, Zepto, Goldman Sachs, EPAM*
 
 **⚡ One-line answer**
-**Dual-write problem** means modifying a database and publishing to a message broker without atomicity, risking permanent data inconsistency.
+**Dual-write problem** is the risk of permanent data inconsistency when modifying a database and publishing to a message broker without atomicity.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **dual-write problem** means updating a database and publishing an event without distributed atomicity across systems. Because databases and brokers use separate connections, a **partial failure**, where one write succeeds while the other fails, corrupts state. If you commit the database first and crash, messages are lost forever. If you publish first and the database rolls back, you emit a **phantom event**, a message published for an operation that failed locally. This causes **data inconsistency**, a state divergence between database records and published events.
+The **dual-write problem** happens when a service updates a database and publishes an event in two separate network calls without an atomic guarantee. Because databases and brokers run on separate connections, a **partial failure**—where one call succeeds and the other fails—corrupts state. If the database commits and the pod crashes before publishing, downstream services lose the event forever. If you publish first and the database rolls back, consumers process a **phantom event** for an order that never saved, causing **data inconsistency**.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Dual-write problem** — writing to database and message broker without distributed atomic guarantees
@@ -330,21 +330,21 @@ TCP sockets to relational databases and Kafka brokers operate on separate OS fil
 *Commonly asked at: Wells Fargo, Walmart, Swiggy, Accenture*
 
 **⚡ One-line answer**
-**Transactional outbox** means saving outgoing events into an outbox table in the same local transaction as business entities.
+**Transactional outbox** is a pattern that saves outgoing events into an outbox table in the same local transaction as business entities.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **transactional outbox** pattern means saving domain entities and outbound events in one local transaction to guarantee atomicity. Instead of publishing directly to Kafka, the application writes both records within a single database commit. Next, **Change Data Capture**, a mechanism streaming database log changes directly into message brokers automatically, tails the transaction log to publish messages without polling overhead. Alternatively, a background worker polls and relays messages. This guarantees **at-least-once delivery**, ensuring every published record arrives at least once, completely eliminating lost messages during crashes.
+The **transactional outbox** pattern saves domain entities and outbound events inside one local database transaction to guarantee atomicity. Instead of calling Kafka during the request, the service commits both rows together. Next, **Change Data Capture** streams committed changes from the database to the message broker asynchronously, or a polling worker relays them. This guarantees **at-least-once delivery**, so every committed event reaches Kafka even if the API pod crashes right after committing.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Transactional outbox** — saving domain entities and outbound events in one local transaction
-- ⭐ **Change Data Capture** — streaming database log changes directly into message brokers automatically
+- ⭐ **Change Data Capture** — streaming committed database changes asynchronously into message brokers
 - ⭐ **At-least-once delivery** — messaging guarantee ensuring every published record arrives at least once
 - **Polling publisher** — background worker querying unprocessed outbox records using skip-locked semantics
 - **Outbox table** — dedicated relational table storing serialized event payloads before dispatch
 - **Write-ahead log** — database storage journal recording sequential page mutations before disk writes
 
 **🧠 Memory hook**
-A chequebook with counterfoils; you write the check and record the stub in the same book before tearing out the payment.
+**Outbox** is the **sender's** outgoing mail tray (like a chequebook stub saved when you write a cheque), whereas **Inbox** is the **receiver's** deduplication checklist.
 
 **💻 Code**
 ```csharp
@@ -362,17 +362,17 @@ await tx.CommitAsync(ct);
 
 **⚠️ Likely follow-up**
 *Q: How do you prevent multiple outbox publisher pods from processing the same row?*
-A: Prevent multi-pod contention using read-past row locks [UPDLOCK, READPAST in SQL Server, or FOR UPDATE SKIP LOCKED in PostgreSQL]. Each worker pod locks and processes fifty rows while other pods skip directly to the next unlocked batch, preventing duplicate publishing and lock contention.
+A: Prevent multi-pod contention using read-past row locks [UPDLOCK, READPAST in SQL Server, or FOR UPDATE SKIP LOCKED in PostgreSQL]. Each worker pod locks and processes a small batch of pending rows while other pods skip directly to the next unlocked batch, preventing duplicate publishing and lock contention.
 
 **📊 Quick comparison**
 | Relay Mechanism | Latency | Database Query Overhead | Complexity |
 | :--- | :--- | :--- | :--- |
 | Periodic Polling | 1 to 5 seconds | Low to medium index queries | Very simple to implement |
 | Polling with SKIP LOCKED | Sub-second polling | Light lock-free indexed queries | Moderate multi-pod safety |
-| Change Data Capture (CDC) | Sub-100 milliseconds | Zero query load on database | Requires Debezium or Kafka Connect |
+| Change Data Capture (CDC) | Sub-100 milliseconds | Zero outbox polling in Postgres; low CDC table reads in SQL Server | Requires Debezium or Kafka Connect |
 
 **🔬 Under the hood (optional)**
-Change Data Capture tools like Debezium connect as replication clients to the database engine. In PostgreSQL, it reads the Write-Ahead Log (WAL); in SQL Server, it reads the active transaction log. It extracts outbox table row inserts without executing SQL SELECT queries against production tables.
+In PostgreSQL, Debezium connects as a logical replication client using the built-in `pgoutput` plugin and streams **committed** transactions from the Write-Ahead Log (WAL) without querying the outbox table. In SQL Server, SQL Server's own CDC capture job reads the transaction log and writes to `cdc.<capture>_CT` tables, which Debezium polls via SQL `SELECT` queries. In production, monitor PostgreSQL replication slot WAL retention so a stalled connector cannot fill disk, and partition or archive processed outbox rows.
 
 ---
 
@@ -380,10 +380,10 @@ Change Data Capture tools like Debezium connect as replication clients to the da
 *Commonly asked at: Swiggy, Paytm, Zepto, Infosys*
 
 **⚡ One-line answer**
-**Idempotent consumer** means a message receiver that produces identical system state regardless of repeated duplicate deliveries.
+**Idempotent consumer** is a message receiver that produces identical system state regardless of repeated duplicate deliveries.
 
 **🗣️ Spoken answer (30–45 seconds)**
-An **idempotent consumer** means a message receiver producing identical system state despite repeated duplicate deliveries. Message brokers like Kafka guarantee **at-least-once delivery**, a messaging guarantee ensuring messages arrive but allowing potential duplicates from network retries or consumer rebalances. Without idempotency, duplicate events cause double-charging or phantom orders. To prevent this, consumers implement a **deduplication inbox**, which is a database table tracking processed message identifiers to prevent duplicate execution. When an incoming message ID already exists, the consumer acknowledges it and skips business logic immediately.
+An **idempotent consumer** produces the exact same final state even if the same message arrives multiple times. Brokers like Kafka guarantee **at-least-once delivery**, meaning duplicates can happen during network retries or consumer rebalances. Without deduplication, retries cause double charges or duplicate orders. Consumers prevent this using a **deduplication inbox**, a table storing processed message IDs inside the local transaction. When a duplicate ID fails the unique insert, the consumer acknowledges the message and skips business side effects.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Idempotent consumer** — message receiver producing identical system state despite repeated duplicate deliveries
@@ -394,20 +394,22 @@ An **idempotent consumer** means a message receiver producing identical system s
 - **Distributed cache** — high-speed key-value store performing atomic message existence checks
 
 **🧠 Memory hook**
-An elevator call button; pressing the button ten times illuminates the light once and brings the elevator to your floor only once.
+An elevator call button: pressing it ten times brings the elevator only once. Remember **Outbox = sender**, **Inbox = receiver** deduplication.
 
 **💻 Code**
 ```csharp
 // ❌ Naive consumer charges repeatedly on duplicates
 public async Task HandleAsync(OrderPlaced msg) => await _billing.ChargeAsync(msg);
 
-// ✅ Check inbox table before applying side effects
+// ✅ Claim inbox row inside transaction + pass idempotency key to billing
 public async Task HandleAsync(OrderPlaced msg, AppDbContext db, CancellationToken ct) {
-    var exists = await db.Inbox.AnyAsync(x => x.MessageId == msg.Id, ct);
-    if (exists) return; // Skip already processed duplicate
-    await _billing.ChargeAsync(msg);
+    await using var tx = await db.Database.BeginTransactionAsync(ct);
     db.Inbox.Add(new InboxRecord(msg.Id));
-    await db.SaveChangesAsync(ct);
+    try { await db.SaveChangesAsync(ct); } // Fails with 2627 / 23505 on duplicate
+    catch (DbUpdateException ex) when (IsUniqueViolation(ex)) { return; }
+
+    await _billing.ChargeAsync(msg, idempotencyKey: msg.Id, ct);
+    await tx.CommitAsync(ct);
 }
 ```
 
@@ -423,7 +425,7 @@ A: Use a fast in-memory store [Redis SET with NX and expiry]. Check and insert t
 | Natural Domain Constraint | Zero overhead | Built into business tables | Unique email registration, payments |
 
 **🔬 Under the hood (optional)**
-In PostgreSQL or SQL Server, declaring `MessageId` as a unique clustered or B-Tree primary key causes duplicate inserts to throw unique key violation error 2627 or 23505. The consumer catches this specific database constraint error, rolls back the local transaction, and immediately acknowledges the broker message.
+In SQL Server, declaring `MessageId` as a primary key or `UNIQUE` constraint uses a B-tree index (clustered by default for PKs) and throws error `2627` on duplicates, while a standalone unique index throws error `2601`. PostgreSQL stores tables as unordered heaps without maintained clustered indexes, using a non-clustered B-tree unique index that throws SQLSTATE `23505`. The consumer catches this constraint violation, rolls back, and acknowledges the broker message.
 
 ---
 
@@ -431,10 +433,10 @@ In PostgreSQL or SQL Server, declaring `MessageId` as a unique clustered or B-Tr
 *Commonly asked at: Wells Fargo, EPAM, LTIMindtree, Nagarro*
 
 **⚡ One-line answer**
-**CQRS** means separating command write models from query read models to optimize and scale them independently.
+**CQRS** is an architectural pattern that separates command write models from query read models to optimize and scale them independently.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**CQRS** means separating command write operations from query read operations across distinct paths. The write side processes a **command**, an intent to mutate system state containing business payload and validation rules. The read side executes a **Query**, which is a read-only request retrieving data without modifying any underlying state. This pattern avoids complex relational joins by maintaining a **materialized view**, a pre-computed denormalized read model stored for sub-millisecond retrieval. Although it introduces eventual consistency, CQRS allows read and write models to scale horizontally and independently.
+**CQRS** separates write operations from read operations across distinct code paths or models. The write path handles a **command**, an intent to mutate state with domain validation. The read path handles a **Query**, a read-only request that returns data without changing state. Instead of running heavy joins on every request, the read side queries a **materialized view**, a pre-computed denormalized projection built for fast reads. Although projections introduce **eventual consistency**, CQRS lets reads and writes scale independently.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **CQRS** — architectural pattern separating command write operations from query read operations
@@ -475,7 +477,7 @@ A: No, CQRS is a pattern, not a two-database mandate. You can implement CQRS wit
 | Tools | Rich domain entities, EF Core | Fast micro-ORMs like Dapper |
 
 **🔬 Under the hood (optional)**
-Bypassing ORM change trackers on the query side eliminates snapshot allocation in memory. Using lightweight mapping queries directly streams row buffers from the TDS network stream into DTO memory structs, reducing Gen 0 allocations by up to 80% on high-traffic endpoints.
+Bypassing ORM change trackers on the query side eliminates snapshot allocation in memory. Lightweight mappers like Dapper read rows via `IDataReader` using cached IL-emitted deserializers directly into target DTOs, sharply reducing Gen 0 allocations on high-traffic endpoints.
 
 ---
 
@@ -537,14 +539,14 @@ Microsoft YARP uses ASP.NET Core `System.IO.Pipelines` to stream HTTP bytes dire
 **gRPC** is a high-performance remote procedure call framework using Protocol Buffers and HTTP/2 for low-latency service communication.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Internal microservices choose **gRPC**, a high-performance remote procedure call framework using Protocol Buffers and HTTP/2, over REST for internal communication. REST relies on text-based JSON over HTTP/1.1, requiring heavy CPU parsing and multiple TCP connections. In contrast, gRPC uses **Protocol Buffers**, a compact binary serialization format packing strongly typed structured data efficiently. Furthermore, gRPC leverages **HTTP/2 multiplexing**, which is sending multiple concurrent requests bidirectionally over a single persistent TCP connection. This eliminates head-of-line blocking, slashes CPU serialization costs, and minimizes inter-service network latency under heavy loads.
+Internal microservices choose **gRPC**, a high-performance remote procedure call framework using Protocol Buffers and HTTP/2, over REST for internal communication. REST relies on text-based JSON over HTTP/1.1, requiring heavier parsing and more connections under concurrency. In contrast, gRPC uses **Protocol Buffers**, a compact binary serialization format for strongly typed contracts. Furthermore, gRPC leverages **HTTP/2 multiplexing**, interleaving multiple concurrent streams over one persistent TCP connection. This eliminates HTTP/1.1 application-layer head-of-line blocking, cuts serialization CPU costs, and lowers internal service latency.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **gRPC** — high-performance remote procedure call framework using Protocol Buffers and HTTP/2
 - ⭐ **Protocol Buffers** — compact binary serialization format packing strongly typed structured data efficiently
-- ⭐ **HTTP/2 multiplexing** — sending multiple concurrent requests bidirectionally over a single TCP connection
+- ⭐ **HTTP/2 multiplexing** — interleaving multiple concurrent streams over a single TCP connection
 - **Contract-first design** — defining service schemas in proto files before generating client code
-- **Head-of-line blocking** — network transmission bottleneck where slow requests block subsequent packet streams
+- **Head-of-line blocking** — HTTP/1.1 app-layer request blocking (solved by HTTP/2) vs TCP packet-loss blocking (solved by HTTP/3/QUIC)
 - **HPACK compression** — header compression algorithm reducing repetitive HTTP header network overhead
 
 **🧠 Memory hook**
@@ -574,7 +576,7 @@ A: Web browsers lack low-level control over HTTP/2 framing, requiring translatio
 | Best For | Public external mobile/web clients | Internal high-throughput service mesh |
 
 **🔬 Under the hood (optional)**
-Protocol Buffers use varint encoding and tag-length-value binary formatting. Integers are compressed into variable byte sequences rather than ASCII characters. HTTP/2 frames binary payloads into discrete frames with HPACK header compression, avoiding TCP slow-start and reducing packet counts.
+Protocol Buffers use varint encoding and tag-length-value binary formatting so integers pack into compact byte sequences instead of ASCII text. HTTP/2 splits payloads into binary frames with HPACK header compression over one persistent TCP connection. That connection still undergoes an initial TCP handshake and slow-start once, after which multiplexing avoids opening additional TCP connections and repeating slow-start phases—though TCP transport-layer packet loss still stalls streams on that connection until HTTP/3 over QUIC.
 
 ---
 
@@ -582,10 +584,10 @@ Protocol Buffers use varint encoding and tag-length-value binary formatting. Int
 *Commonly asked at: Wells Fargo, Infosys, Capgemini, Accenture*
 
 **⚡ One-line answer**
-**Circuit breaker** means a stability pattern that fails fast during downstream outages to prevent cascading system failures.
+**Circuit breaker** is a stability pattern that fails fast during downstream outages to prevent cascading system failures.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **circuit breaker** means a resilience pattern failing fast during dependency outages to prevent cascading failure. In the **closed state**, the normal operating condition routing requests while tracking error rates, traffic flows unimpeded. When failures exceed a threshold, the breaker trips to the **open state**, which is a tripped condition failing calls immediately without sending downstream network traffic. This shields thread pools from timeout exhaustion. After a cooldown period, it enters **half-open state**, a trial condition allowing limited canary calls to test dependency recovery before resuming normal operations.
+A **circuit breaker** is a resilience pattern that fails fast during dependency outages to prevent cascading collapse. In the **closed state**, requests flow normally while the breaker tracks failure rates. When failures exceed a configured threshold, it trips to the **open state**, rejecting calls immediately without hitting the network so thread pools do not block on timeouts. After a cooldown period, it moves to the **half-open state**, allowing limited trial requests through to verify recovery before closing again.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Circuit breaker** — resilience pattern failing fast to prevent cascading system collapse
@@ -604,7 +606,7 @@ A household electrical breaker; it trips to cut electricity during a short circu
 var res = await httpClient.GetAsync("https://slow-service/api");
 
 // ✅ Polly v8 circuit breaker failing fast during outages
-var pipeline = new ResiliencePipelineBuilder()
+var pipeline = new ResiliencePipelineBuilder<HttpResponseMessage>()
     .AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions {
         FailureRatio = 0.5,
         SamplingDuration = TimeSpan.FromSeconds(10),
@@ -625,7 +627,7 @@ A: A retry policy repeats requests hoping transient glitches clear. If a downstr
 | Half-Open | Yes, limited trial calls | Tests downstream service health | Trials succeed → Closed |
 
 **🔬 Under the hood (optional)**
-Polly tracks failure ratios within a rolling sampling window using lock-free atomic counters. When the breaker trips to Open, it sets a timestamp marker. Subsequent threads check this timestamp in user-mode memory without performing I/O, throwing exceptions in nanoseconds to conserve CPU and thread pools.
+Polly tracks failure ratios within a rolling sampling window using lock-free atomic counters. When the breaker trips to Open, it sets a timestamp marker. Subsequent threads check this timestamp in user-mode memory without performing I/O, failing fast in microseconds on a low-allocation hot path to conserve CPU and thread pools.
 
 ---
 
@@ -633,15 +635,15 @@ Polly tracks failure ratios within a rolling sampling window using lock-free ato
 *Commonly asked at: Swiggy, JPMorgan, Nagarro, EPAM*
 
 **⚡ One-line answer**
-**Distributed tracing** means tracking request execution across multiple microservices by propagating a unique correlation trace identifier.
+**Distributed tracing** is an observability technique that tracks request execution across microservices by propagating a correlation trace identifier.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Distributed tracing** means a diagnostic observability method monitoring request lifecycles across distributed service boundaries. At the edge gateway, the system generates a **Trace ID**, a globally unique identifier correlating all operations across an end-to-end distributed transaction. Across services, each operation receives a **Span ID**, which is a unique identifier representing a single contiguous unit of execution. Using **context propagation**, injecting and extracting trace headers across network hops, **OpenTelemetry** exports linked spans to backends like Jaeger to pinpoint latency bottlenecks.
+**Distributed tracing** monitors request lifecycles end-to-end across microservice boundaries. At the edge gateway, the system creates a global **Trace ID** that ties together every step of that request. Inside each service, every database call or HTTP hop creates a timed operation called a span, identified by its own **Span ID**. Using **context propagation** via W3C Trace Context headers, **OpenTelemetry** exports linked spans to backends like Jaeger so engineers can pinpoint slow hops immediately.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Distributed tracing** — diagnostic observability method monitoring request lifecycles across service boundaries
 - ⭐ **Trace ID** — globally unique identifier correlating operations across an end-to-end transaction
-- ⭐ **Span ID** — unique identifier representing a single contiguous unit of service execution
+- ⭐ **Span ID** — unique identifier for a single timed unit of execution (span) inside a trace
 - **Context propagation** — injecting and extracting trace metadata across network protocol boundaries
 - **OpenTelemetry** — vendor-neutral observability framework standardizing traces, metrics, and logs
 - **W3C Trace Context** — standard specification defining HTTP headers for distributed trace propagation
@@ -672,7 +674,7 @@ A: A Trace ID is the single global identifier for the entire end-to-end request 
 | Trace ID | Global across entire journey | API Gateway entry point | Links all logs and spans |
 | Span ID | Local to one operation | Start of individual step | Measures latency of step |
 | traceparent | W3C HTTP header format | Outgoing client request | Propagates IDs across network |
-| Baggy / Baggage | Key-value pairs across hops | Originating service | Shares contextual tenant metadata |
+| Baggage | Key-value pairs across hops | Originating service | Shares contextual tenant metadata |
 
 **🔬 Under the hood (optional)**
 The W3C `traceparent` header uses a four-field format: `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`. This represents version, 16-byte Trace ID, 8-byte parent Span ID, and 1-byte trace flags indicating whether sampling was enabled for the request.
@@ -683,7 +685,7 @@ The W3C `traceparent` header uses a four-field format: `00-4bf92f3577b34da6a3ce9
 *Commonly asked at: Flipkart, Swiggy, Wells Fargo, Walmart*
 
 **⚡ One-line answer**
-**Saga orchestrator** means a centralized coordinator managing multi-service workflows and executing compensating actions upon intermediate failures.
+**Saga orchestrator** is a centralized coordinator that drives multi-service workflows and triggers compensating transactions upon intermediate failures.
 
 **🗣️ Spoken answer (30–45 seconds)**
 The checkout flow relies on a **Saga orchestrator**, a centralized coordinator managing multi-service workflows and executing compensating actions. The order service sets a **semantic state**, which is a business status flag like Pending or Cancelled managing intermediate progress. The orchestrator first calls inventory to reserve stock, then invokes payment. If the payment gateway fails, the orchestrator triggers a **compensating transaction**, an explicit semantic undo action reversing previously committed state by releasing reserved inventory. Finally, the order updates to Cancelled, ensuring data consistency across distributed boundaries without distributed locks.

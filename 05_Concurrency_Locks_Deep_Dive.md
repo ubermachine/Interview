@@ -41,12 +41,12 @@ This section contains the 8 authentic concurrency and locking questions actually
 **Async/await** is a non-blocking execution model that releases threads back to the thread pool during asynchronous I/O operations.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "Under **non-blocking I/O**, awaiting an operation releases the calling thread back to the runtime rather than blocking it. The OS kernel uses **I/O Completion Ports (IOCP)**—a hardware notification mechanism signaling data arrival without dedicated threads. Once packets arrive, the runtime resumes execution via the compiler-generated **IAsyncStateMachine**, which is a state-tracking struct that schedules continuation callbacks onto the **ThreadPool**. This architecture achieves **zero-thread waiting**, avoiding thread dedication and enabling thousands of concurrent requests."
+> "When you `await` I/O, the current thread goes straight back to the ThreadPool instead of sitting blocked. On Windows, the OS kernel signals finished I/O through **I/O Completion Ports (IOCP)** (and on Linux containers, **`epoll`**). Once data arrives, the compiler-generated **IAsyncStateMachine** schedules the remaining code onto any free ThreadPool worker. This **non-blocking I/O** lets a handful of threads serve thousands of concurrent requests."
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Non-blocking I/O** — releasing calling threads while waiting for external operations
-- ⭐ **I/O Completion Ports (IOCP)** — OS kernel mechanism signaling hardware packet arrival notifications
-- ⭐ **IAsyncStateMachine** — compiler-generated struct driving asynchronous state transitions without allocations
+- ⭐ **Non-blocking I/O** — yielding calling threads while waiting for external I/O operations
+- ⭐ **I/O Completion Ports (IOCP)** — Windows kernel completion queue signaling finished async I/O (`epoll` on Linux)
+- ⭐ **IAsyncStateMachine** — interface for compiler-generated async state struct (boxed on heap when awaiting incomplete I/O)
 - **ThreadPool** — managed pool of reusable worker threads executing continuations
 - **Zero-thread waiting** — consuming zero CPU threads during asynchronous network delays
 - **ValueTask** — struct avoiding heap allocation when operations complete synchronously
@@ -73,7 +73,7 @@ public async Task<string> FetchOrderDataAsync(HttpClient client, string orderId,
 **⚠️ Likely follow-up**
 * **Trap 1: The Continuation Thread Trap:**  
   * *Interviewer:* "Does the code *after* `await` execute on the exact same thread as the code *before* `await`?"  
-  * *Senior Answer:* "In ASP.NET Core (.NET Core 1.0 through .NET 8/9), **NO**, it does not! ASP.NET Core intentionally has no `SynchronizationContext`. When an asynchronous I/O operation completes, any available ThreadPool worker thread picks up the continuation callback. In legacy ASP.NET (ASP.NET 4.x / .NET Framework) or desktop UI apps (WPF/WinForms), a custom `SynchronizationContext` forced continuations back to the original thread, which is why `.ConfigureAwait(false)` was necessary there, but is completely redundant in ASP.NET Core."
+  * *Senior Answer:* "In ASP.NET Core (.NET Core 1.0 through .NET 8/9), **NO**, it does not! ASP.NET Core intentionally has no `SynchronizationContext`. When an asynchronous I/O operation completes, any available ThreadPool worker thread picks up the continuation callback. In desktop UI apps (WPF/WinForms/MAUI), `SynchronizationContext` marshals continuations back to the UI thread, while in legacy ASP.NET 4.x `AspNetSynchronizationContext` serialized request context per HTTP call—which is why `.ConfigureAwait(false)` mattered there."
 * **Trap 2: ValueTask vs. Task Heap Allocation:**  
   * *Interviewer:* "What is the memory allocation difference between returning `Task<T>` vs `ValueTask<T>` in an async method?"  
   * *Senior Answer:* "When a method returns `Task<T>`, calling it allocates a `Task` object on the GC heap even if the result is already available synchronously (e.g., from an in-memory dictionary or cache). `ValueTask<T>` is a discriminated union struct: if the operation completes synchronously, it returns immediately with **zero heap allocations**. We only return `ValueTask<T>` in ultra-hot paths (e.g., reading from memory cache in 100k RPS loops) where synchronous completion represents >95% of calls."
@@ -144,7 +144,7 @@ public async Task<string> GetOrderGoodAsync(HttpClient client, string id, Cancel
 **SemaphoreSlim** is a lightweight synchronization primitive supporting non-blocking asynchronous waits across thread switches.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "The C# lock statement enforces **thread affinity**, meaning the exact OS thread that acquires the underlying **Monitor** must release it. Because await resumes on an arbitrary thread pool worker, using lock across await causes compiler error CS1996 or throws **SynchronizationLockException** at runtime. Instead, **SemaphoreSlim** is an async-friendly synchronization primitive that supports **non-blocking wait** via WaitAsync, allowing different threads to enter and exit the **critical section** safely without blocking worker threads or thread pool starvation."
+> "The C# `lock` statement enforces **thread affinity**, meaning the exact OS thread that acquires the underlying **Monitor** must release it. Because `await` can resume on a different ThreadPool worker, putting `await` inside `lock` causes compile-time error **CS1996** (and manually splitting `Monitor.Enter`/`Exit` across threads throws **SynchronizationLockException**). Instead, **SemaphoreSlim** supports **non-blocking waits** via `WaitAsync()`, letting any thread safely enter and release the **critical section**."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Thread affinity** — requirement that the locking thread must also release it
@@ -240,7 +240,7 @@ public async Task<BatchResult> FetchAllDataAsync(List<string> urls, HttpClient c
 **⚠️ Likely follow-up**
 * **Trap 1: The Nested `Task<Task>` Trap in `StartNew`:**  
   * *Interviewer:* "What happens if you pass an `async` lambda to `Task.Factory.StartNew`?"  
-  * *Senior Answer:* "`Task.Factory.StartNew` returns a `Task<Task>`! The outer task completes as soon as the lambda yields at its first `await`, while the inner task continues executing in the background unmonitored. If the inner task throws an exception, it is never observed and can crash the process. `Task.Run` automatically detects async delegates and calls `.Unwrap()` to return a single flat `Task`."
+  * *Senior Answer:* "`Task.Factory.StartNew` returns a `Task<Task>`! The outer task completes as soon as the lambda yields at its first `await`, while the inner task runs unmonitored (note: since .NET 4.5, unobserved task exceptions don't crash the process by default, though errors are still silently lost). `Task.Run` automatically unwraps async delegates to return a flat `Task`."
 * **Trap 2: When to Use `LongRunning`:**  
   * *Interviewer:* "When is `Task.Factory.StartNew` actually preferred over `Task.Run`?"  
   * *Senior Answer:* "When running a **long-running background loop** (e.g., listening to a socket or message queue in an infinite loop). Passing `TaskCreationOptions.LongRunning` hints to the ThreadPool that this task will block indefinitely, prompting the runtime to allocate a dedicated OS thread instead of occupying a ThreadPool worker thread that would otherwise cause pool starvation."
@@ -262,14 +262,14 @@ public async Task<BatchResult> FetchAllDataAsync(List<string> urls, HttpClient c
 **Interlocked** is a CPU-level hardware primitive executing atomic compare-and-swap operations without kernel locks.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "**Interlocked** means executing hardware-level atomic CPU instructions like **compare-and-swap (CAS)**, enabling safe mutations in single-digit nanoseconds. This enables **lock-free programming**, an architecture avoiding mutual exclusion locks for shared counters. The **volatile** keyword is a compiler and CPU memory fence guaranteeing that reads observe the most recent write across processor caches without caching in registers. For multi-key caches, ConcurrentDictionary provides thread safety using internal striped locks, though factory delegates inside GetOrAdd may execute multiple times concurrently."
+> "For simple counters, **`Interlocked`** runs atomic CPU instructions like **compare-and-swap (CAS)** in nanoseconds without taking a lock (**lock-free programming**). **`volatile`** is different: it gives acquire/release visibility semantics so threads don't cache fields in CPU registers—but it is not a full fence (write-then-read can still reorder) and `volatile++` is not atomic. For multi-key caches, **`ConcurrentDictionary`** gives lock-free reads and striped write locks, though `GetOrAdd` factories can run twice unless wrapped in `Lazy<T>`."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Interlocked** — CPU-level hardware instructions providing atomic lock-free mutations
-- ⭐ **Volatile** — compiler and CPU barrier guaranteeing fresh memory visibility
-- ⭐ **Lock-free programming** — coordinating shared memory access without thread blocking mechanisms
-- **Memory barrier** — instruction preventing CPU instruction reordering across boundaries
-- **ConcurrentDictionary** — thread-safe collection using striped internal locks for concurrency
+- ⭐ **Volatile** — acquire/release barrier ensuring memory visibility (not a full fence or atomic increment)
+- ⭐ **Lock-free programming** — coordinating shared memory access without mutual-exclusion locks
+- **Memory barrier** — full fence (`Thread.MemoryBarrier`) preventing CPU reordering in both directions
+- **ConcurrentDictionary** — thread-safe collection using lock-free reads and striped locks for writes
 - **Compare-and-swap (CAS)** — atomic CPU instruction updating values matching expected baselines
 
 **🧠 Memory hook**
@@ -418,7 +418,7 @@ public async Task StartConsumingAsync(CancellationToken ct) {
     4. **`DropWrite`:** Returns false immediately without queueing."
 * **Trap 2: `SingleReader` / `SingleWriter` Optimization Flags:**  
   * *Interviewer:* "What optimization occurs when setting `SingleReader = true` or `SingleWriter = true` on `BoundedChannelOptions`?"  
-  * *Senior Answer:* "Setting `SingleReader = true` signals to the channel runtime that only one consumer thread will read from the channel at a time. The channel replaces internal multi-consumer CAS (Compare-And-Swap) synchronization loops with a much faster, lock-free circular buffer, reducing read latency by up to 30%."
+  * *Senior Answer:* "Setting `SingleReader = true` on `Channel.CreateUnbounded<T>` switches to a faster lock-free single-producer/single-consumer queue. Note that `Channel.CreateBounded<T>` still guards its internal `Deque<T>` ring buffer with a `Monitor` lock even when `SingleReader = true` (though steady-state `WriteAsync`/`ReadAsync` pool `IValueTaskSource` nodes)."
 
 **📊 Quick comparison**
 
@@ -436,21 +436,21 @@ public async Task StartConsumingAsync(CancellationToken ct) {
 **Distributed lock** means a cluster-wide mutual exclusion mechanism coordinating access to resources across multiple container pods.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "A **distributed lock** is a network-level mutual exclusion mechanism coordinating concurrent access across separate container instances. We implement this using Redis **Redlock**, an algorithm acquiring leases across independent nodes with a mandatory **time-to-live (TTL)** to prevent permanent lock abandonment if pods crash. To guard against delayed writes from garbage collection pauses, we pass a **fencing token**—a monotonically incrementing counter validated by storage. Alternatively, database workloads use **optimistic concurrency** with rowversion for low contention or **pessimistic locking** for serialized financial updates."
+> "A **distributed lock** coordinates exclusive access across separate container instances. **Redlock** attempts to acquire locks across a majority quorum of independent Redis masters with a **time-to-live (TTL)** so crashed pods don't lock resources forever. Because Redis `SET NX` alone doesn't issue monotonic **fencing tokens**—needed to reject delayed writes after long GC pauses—critical workflows pair locks with an external monotonic epoch/sequence validated by the database, or rely directly on **optimistic** (`rowversion`) or **pessimistic** (`UPDLOCK, HOLDLOCK`) database concurrency."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Distributed lock** — cluster-wide mutual exclusion primitive spanning multiple servers
-- ⭐ **Redlock** — multi-node Redis consensus algorithm providing fault-tolerant distributed locking
-- ⭐ **Fencing token** — monotonically increasing epoch counter rejecting stale write attempts
+- ⭐ **Redlock** — multi-master Redis quorum locking algorithm (heuristic leases, not Raft/Paxos consensus)
+- ⭐ **Fencing token** — monotonically increasing epoch counter validated by storage to reject stale writes (generated via SQL `SEQUENCE`/etcd/ZooKeeper, not natively by Redis)
 - **Optimistic concurrency** — conflict detection validating rowversion or ETag at commit
 - **Pessimistic locking** — acquiring exclusive database row locks up front
 - **Time-to-live (TTL)** — automatic lease expiration interval preventing orphaned locks
 
 **🧠 Memory hook**
-> **Booking Tatkal Tickets on IRCTC:**  
-> * **Optimistic Locking (`rowversion`):** 100 users click 'Book Seat 14A'. IRCTC lets all 100 fill out the form without locking the seat. At the payment submit moment, the first person's version matches and succeeds; the other 99 receive a notification: *'Seat already taken by another user, please retry!'* Perfect when conflicts are rare.  
-> * **Pessimistic Locking (`UPDLOCK, HOLDLOCK`):** The first person clicks 'Book Seat 14A', and IRCTC locks the seat for 10 minutes. Nobody else can even attempt to book it until the lock expires or payment succeeds. Perfect for scarce resources.  
-> * **Redis Distributed Lock (RedLock):** A hotel room electronic RFID keycard. Only the person holding the RFID card can enter Room 302; when they check out (release lock) or their 24-hour keycard expires (TTL), the next guest is allowed in.
+> **Optimistic vs Pessimistic vs Distributed Lock:**  
+> * **Optimistic Locking (`rowversion`):** Editing a shared Wikipedia/Confluence page—no lock while you edit; if someone else saved first, you get an edit conflict error and reload.  
+> * **Pessimistic Locking (`UPDLOCK, HOLDLOCK`):** Booking a movie/train seat that holds the seat exclusively for 10 minutes while you enter payment details (`UPDLOCK` locks existing rows; `HOLDLOCK` locks empty ranges so two pods don't both insert a missing row).  
+> * **Redis Distributed Lock:** A timed hotel RFID keycard—only one guest holds the active card until checkout or TTL expiry.
 
 **💻 Code**
 ```csharp
@@ -480,7 +480,7 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
   * *Senior Answer:* "If Pod A acquires a Redis lock with a 5-second TTL, but encounters a 6-second Full GC Stop-the-World pause, the Redis TTL expires. Redis grants the lock to Pod B. Pod A wakes up from its GC pause believing it still holds the lock, and mutates the database simultaneously with Pod B! The fix is using a **Fencing Token**: a monotonically increasing integer returned with each lock acquisition. When writing to the database, the DB checks `WHERE LockVersion > CurrentVersion`, rejecting Pod A's stale write."
 * **Trap 2: `UPDLOCK` vs `HOLDLOCK` in SQL Server:**  
   * *Interviewer:* "What is the exact purpose of combining `WITH (UPDLOCK, HOLDLOCK)` in SQL Server?"  
-  * *Senior Answer:* "`UPDLOCK` takes Update locks instead of Shared (`S`) locks when reading, preventing two transactions from simultaneously reading the same row and deadlocking when converting to Exclusive (`X`) locks. `HOLDLOCK` holds that lock until the end of the transaction (equivalent to `SERIALIZABLE`), preventing other transactions from inserting or updating matching rows. Together, `WITH (UPDLOCK, HOLDLOCK)` guarantees strict serializability with zero deadlocks."
+  * *Senior Answer:* "`UPDLOCK` takes Update locks instead of Shared (`S`) locks when reading, preventing single-row `S`→`X` conversion deadlocks. Adding `HOLDLOCK` (`SERIALIZABLE`) locks empty key ranges as well—stopping two transactions from both finding no row and inserting the same missing key. (Note: multi-row updates in opposite order across transactions still deadlock, so keep lock ordering consistent!)"
 
 **📊 Quick comparison**
 
@@ -500,7 +500,7 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
 **Thread affinity** means locks like Monitor require the exact same operating system thread to acquire and release.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "The C# lock statement relies on **thread affinity**, meaning the exact OS thread entering **Monitor** must exit it. Because await points resume execution on arbitrary thread pool workers, using lock across await violates this invariant, causing compiler error **CS1996** or throwing **SynchronizationLockException**. To prevent this, we replace locks with **SemaphoreSlim**, an async-compatible primitive providing a **non-blocking wait** via WaitAsync. This enables safe mutual exclusion across asynchronous continuations without stalling thread pool threads or triggering synchronization runtime failures."
+> "The C# `lock` statement relies on **thread affinity**, meaning the exact OS thread entering **Monitor** must exit it. Because `await` can resume on a different ThreadPool worker, `await` inside `lock` triggers compile-time error **CS1996** (while manually splitting `Monitor.Enter`/`Exit` across threads throws **SynchronizationLockException**). Replacing `lock` with **SemaphoreSlim** (`WaitAsync`) enables safe async exclusion without blocking worker threads."
 
 **🧠 Easy Mental Model (Fingerprint Scanner vs Shared Keybox):**
   * A C# `lock` is like a biometric fingerprint lock tied to one specific person's thumbprint. If you enter the room, do some work, and another person tries to lock the door behind you, the alarm goes off!
@@ -584,7 +584,7 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
 
 **⚠️ Likely follow-up**
   * **ThreadPool Starvation via Sync-Over-Async:** Calling `.GetAwaiter().GetResult()` or `.Result` inside a monitor lock holds the OS thread captive during remote network I/O, causing the ThreadPool hill-climbing heuristic to stall and triggering cascading 503 timeouts.
-  * **SynchronizationLockException:** If an un-awaited task somehow crosses thread boundaries before releasing a `Monitor` lock, the CLR throws a fatal `SynchronizationLockException` because lock ownership is strictly thread-affine.
+  * **Monitor.Exit Mismatch (`SynchronizationLockException`):** Manually calling `Monitor.Enter` before an `await` and `Monitor.Exit` afterward on a different ThreadPool thread throws `SynchronizationLockException` (a catchable exception) because `Monitor` ownership is thread-affine.
 
 ---
 
@@ -646,6 +646,7 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
         public async Task<IDisposable> LockAsync(string key, CancellationToken ct = default)
         {
             RefCountedSemaphore item;
+            // Outer lock protects compound RefCount + dictionary eviction against TryGetValue/Dispose races
             lock (_semaphores)
             {
                 if (_semaphores.TryGetValue(key, out item!))
@@ -659,8 +660,21 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
                 }
             }
 
-            await item.Semaphore.WaitAsync(ct);
-            return new Releaser(_semaphores, key, item);
+            try
+            {
+                await item.Semaphore.WaitAsync(ct);
+                return new Releaser(_semaphores, key, item);
+            }
+            catch
+            {
+                // Decrement RefCount and clean up if cancelled while waiting!
+                lock (_semaphores)
+                {
+                    if (--item.RefCount == 0 && _semaphores.TryRemove(key, out _))
+                        item.Semaphore.Dispose();
+                }
+                throw;
+            }
         }
 
         private sealed class Releaser : IDisposable
@@ -703,12 +717,11 @@ public async Task<bool> ExecuteWithDistributedLockAsync(IDatabase redis, string 
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  `ConcurrentDictionary<TKey, SemaphoreSlim>` partitions buckets across multiple locks to minimize internal lookup contention. When using reference-counted wrappers, atomic thread safety is maintained via `Interlocked.Increment(ref wrapper.RefCount)` and `Interlocked.Decrement(ref wrapper.RefCount)`. When the count reaches zero, the wrapper invokes `dictionary.TryRemove(key, out _)` within a synchronized lock block to prevent race conditions where a new incoming thread attempts to reuse a dequeued semaphore.
-
+  In-process locks (`SemaphoreSlim`, `Monitor`) protect memory only within a single OS process. Across horizontally scaled Kubernetes pods, each pod has its own isolated RAM and CPU scheduling, plus network latency, GC pauses, and NTP clock skew between nodes. Coordinating shared state across pods therefore requires atomic storage-level primitives (SQL constraints/rowversion/`UPDLOCK`, Redis `SET NX` / Lua scripts, or Azure Blob Leases) plus idempotency keys and monotonic epoch checks where stale writers are possible.
 
 **⚠️ Likely follow-up**
-  * **Deadlock via Inconsistent Key Ordering:** If Request A acquires Lock(User_1) then Lock(User_2), while Request B acquires Lock(User_2) then Lock(User_1), an in-process deadlock occurs. Prevent this by sorting lock keys alphanumerically before acquisition.
-  * **Memory Exhaustion via Zombie Semaphores:** Storing raw `SemaphoreSlim` instances without reference counting or LRU eviction in high-throughput systems with millions of distinct customer IDs permanently bloats Gen 2 memory.
+  * **Why In-Process `SemaphoreSlim` Fails Across Pods:** Pod A locking `Customer_123` in its local `ConcurrentDictionary` does nothing to stop Pod B from concurrently reading and overwriting the same row in SQL Server or Cosmos DB.
+  * **Clock Skew & GC Pauses:** Any lease-based distributed lock with a TTL can expire while a paused pod still thinks it holds the lock; storage-side version checks (`rowversion`, `_etag`, or a monotonic fencing epoch) are the final safety net.
 
 ---
 
@@ -750,7 +763,7 @@ public void Write(string key, string val) {
     finally { _rwLock.ExitWriteLock(); }
 }
 
-// 4. Channel<T>: Lock-free producer-consumer queue with built-in backpressure
+// 4. Channel<T>: Producer-consumer queue with async backpressure (BoundedChannel uses Monitor lock; Unbounded SingleReader is lock-free)
 var channel = Channel.CreateBounded<OrderMessage>(new BoundedChannelOptions(1000) {
     FullMode = BoundedChannelFullMode.Wait
 });
@@ -782,7 +795,7 @@ public void ResetSignal() => _readySignal.Reset();
 | **Asynchronous I/O inside critical section** (HTTP, DB, file I/O) | **`SemaphoreSlim(1, 1)`** | Frees ThreadPool workers during I/O via `await WaitAsync()`. Prevents sync-over-async starvation. | `await _sem.WaitAsync(ct); try { await IoAsync(); } finally { _sem.Release(); }` |
 | **Concurrency throttling / rate limiting** (e.g. Max 10 concurrent requests) | **`SemaphoreSlim(10, 10)`** | Controls maximum concurrent operations without allocating threads. | `private static readonly SemaphoreSlim _throttle = new(10, 10);` |
 | **Read-heavy in-memory cache** (95%+ reads, rare writes) | **`ReaderWriterLockSlim`** | Readers execute concurrently in parallel; writer gets exclusive access. ❌ Do not use with `async/await`. | `_rw.EnterReadLock(); try { return _d[k]; } finally { _rw.ExitReadLock(); }` |
-| **Asynchronous Producer-Consumer pipeline** (Background queues, event buffering) | **`Channel<T>`** | Lock-free; non-blocking backpressure; decouples producers from consumers gracefully. | `var ch = Channel.CreateBounded<T>(1000); await ch.Writer.WriteAsync(msg);` |
+| **Asynchronous Producer-Consumer pipeline** (Background queues, event buffering) | **`Channel<T>`** | Non-blocking async backpressure; decouples producers from consumers gracefully (low-alloc steady-state bounded R/W). | `var ch = Channel.CreateBounded<T>(1000); await ch.Writer.WriteAsync(msg);` |
 | **Scalar counters, flags, pointer swap** | **`Interlocked`** | Lock-free CPU hardware instructions (`LOCK CMPXCHG`); zero memory allocations; nanosecond speed. | `Interlocked.Increment(ref _count);`<br>`Interlocked.CompareExchange(ref _flag, 1, 0);` |
 | **Thread barrier / initialization notification** (Wait for warmup before handling traffic) | **`ManualResetEventSlim`** | Signals multiple waiting threads simultaneously with low kernel transition overhead. | `_signal.Wait(); // in worker`<br>`_signal.Set(); // in bootstrapper` |
 
@@ -822,12 +835,11 @@ flowchart TD
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  `ConcurrentDictionary<TKey, SemaphoreSlim>` partitions buckets across multiple locks to minimize internal lookup contention. When using reference-counted wrappers, atomic thread safety is maintained via `Interlocked.Increment(ref wrapper.RefCount)` and `Interlocked.Decrement(ref wrapper.RefCount)`. When the count reaches zero, the wrapper invokes `dictionary.TryRemove(key, out _)` within a synchronized lock block to prevent race conditions where a new incoming thread attempts to reuse a dequeued semaphore.
-
+  In-process locks (`SemaphoreSlim`, `Monitor`) protect memory only within a single OS process. Across horizontally scaled Kubernetes pods, each pod has its own isolated RAM and CPU scheduling, plus network latency, GC pauses, and NTP clock skew between nodes. Coordinating shared state across pods therefore requires atomic storage-level primitives (SQL constraints/rowversion/`UPDLOCK`, Redis `SET NX` / Lua scripts, or Azure Blob Leases) plus idempotency keys and monotonic epoch checks where stale writers are possible.
 
 **⚠️ Likely follow-up**
-  * **Deadlock via Inconsistent Key Ordering:** If Request A acquires Lock(User_1) then Lock(User_2), while Request B acquires Lock(User_2) then Lock(User_1), an in-process deadlock occurs. Prevent this by sorting lock keys alphanumerically before acquisition.
-  * **Memory Exhaustion via Zombie Semaphores:** Storing raw `SemaphoreSlim` instances without reference counting or LRU eviction in high-throughput systems with millions of distinct customer IDs permanently bloats Gen 2 memory.
+  * **Why In-Process `SemaphoreSlim` Fails Across Pods:** Pod A locking `Customer_123` in its local `ConcurrentDictionary` does nothing to stop Pod B from concurrently reading and overwriting the same row in SQL Server or Cosmos DB.
+  * **Clock Skew & GC Pauses:** Any lease-based distributed lock with a TTL can expire while a paused pod still thinks it holds the lock; storage-side version checks (`rowversion`, `_etag`, or a monotonic fencing epoch) are the final safety net.
 
 ---
 
@@ -927,7 +939,7 @@ flowchart TD
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  Azure Blob Leases utilize the Azure Storage REST API `PUT {blob}?comp=lease` with the header `x-ms-lease-action: acquire`. The Azure Storage frontend atomically validates whether an active lease ID exists on the blob metadata. Leases can be acquired for 15 to 60 seconds or infinite (-1). An exclusive lease requires all subsequent read/write requests to provide the `x-ms-lease-id` header; requests lacking the token fail with HTTP 412 (Precondition Failed).
+  Azure Blob Leases utilize the Azure Storage REST API `PUT {blob}?comp=lease` with the header `x-ms-lease-action: acquire`. The Azure Storage frontend atomically validates whether an active lease ID exists on the blob metadata. Leases can be acquired for 15 to 60 seconds or infinite (-1). Competing `Acquire` calls fail with **HTTP 409 Conflict (`LeaseAlreadyPresent`)**, while write, delete, metadata, and lease-change requests lacking the matching `x-ms-lease-id` fail with **HTTP 412 (Precondition Failed)** (read requests like `Get Blob` do not require a lease ID).
 
 
 **⚠️ Likely follow-up**
@@ -939,21 +951,21 @@ flowchart TD
 ### 3.2 Distributed Lock Solution 2: Redis Redlock Algorithm
 
 **⚡ One-line answer**
-**Redlock** is a distributed consensus algorithm acquiring synchronized locks across independent Redis master nodes.
+**Redlock** is a multi-node Redis locking algorithm that acquires leases across a quorum of independent masters.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "**Redlock** is a distributed consensus algorithm designed to provide fault-tolerant locking by acquiring keys across multiple independent Redis master nodes. Lock acquisition succeeds only when a **quorum**—a strict majority of independent nodes—grants the lock within a timeout window. The effective lease validity deducts **drift time**, accounting for network skew and clock differences between servers. Each acquisition provides a **fencing token**—an epoch counter validated by storage to discard delayed writes if a garbage collection pause exceeds the key's **time-to-live (TTL)**."
+> "**Redlock** acquires distributed locks sequentially across independent Redis masters and succeeds only when a **quorum** (strict majority) grants the lock within the time window, subtracting **drift time** and network delay from the lease **TTL**. Note two crucial realities: Redlock provides heuristic timed leases rather than Paxos/Raft consensus, and Redis/`RedLock.net` does **not** natively generate monotonic **fencing tokens**—so if a GC pause outlives the TTL, critical writes still need a DB version or monotonic epoch check."
 
 **🧠 Easy Mental Model (Hotel Room RFID Key Card):**
   * Like a hotel RFID key card programmed to expire at 11:00 AM checkout.
   * If you check out late, the system can renew it; if you vanish, the lock opens automatically at 11:01 AM so the next guest isn't locked out forever.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Redlock** — distributed algorithm acquiring synchronized locks across independent Redis masters
+- ⭐ **Redlock** — multi-master Redis quorum locking algorithm (heuristic lease, not consensus)
 - ⭐ **Quorum** — majority agreement required across nodes to validate lock acquisition
 - ⭐ **Drift time** — clock variance deducted from total validity time for safety
 - **Time-to-live (TTL)** — lock duration after which Redis automatically releases keys
-- **Fencing token** — incrementing counter preventing stale writes from delayed workers
+- **Fencing token** — monotonic counter validated by storage (requires external sequence/etcd/ZooKeeper, not native Redis)
 - **Fault tolerance** — ability to maintain lock integrity despite single-node failures
 
 **💻 Code**
@@ -976,7 +988,7 @@ flowchart TD
         }
     }
     ```
-  * **✅ Senior Production Code (Redis Redlock with Fencing Token):**
+  * **✅ Senior Production Code (Redis Redlock — note: for 15k RPS hot SKUs, prefer sharded atomic Lua DECRBY over serializing on a single mutex!):**
     ```csharp
     // ✅ SENIOR FIX: Distributed Redlock across all Kubernetes pods
     public sealed class FlashSaleSeniorPattern
@@ -1022,9 +1034,9 @@ flowchart TD
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  Redis Redlock operates via the atomic command `SET resource_key client_uuid NX PX timeout_ms`. The `NX` flag guarantees insertion only if the key is null, and `PX` attaches an atomic millisecond TTL. Lock release is performed via an atomic Lua script:
-  `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`.
-  This guarantees that a slow client whose lease expired cannot accidentally delete another client's newly acquired lock.
+  Single-node Redis locks operate via `SET resource_key client_uuid NX PX timeout_ms`, whereas **Redlock** runs this across $N$ (typically 5) independent Redis masters and requires quorum ($N/2 + 1$) within the validity window. Lock release uses an atomic Lua script:
+  `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`
+  so an expired client cannot delete another client's lock. Note that neither single-node Redis nor `RedLock.net` issues monotonic fencing tokens natively—pair with DB `rowversion` or a SQL `SEQUENCE` check when strict stale-write rejection is required.
 
 
 **⚠️ Likely follow-up**
@@ -1187,8 +1199,8 @@ await tx.CommitAsync(); // Lock released safely here
 
 | Scenario & Contention Profile | Recommended Approach | Lock Mechanism & Scope | Conflict / Race Outcome | What Must Be Done (Action & Minimal Syntax) |
 | :--- | :--- | :--- | :--- | :--- |
-| **External non-database resource coordination** (e.g. 3rd party API call, batch file export) | **Redis Distributed Lock (`StringSetAsync`)** | Distributed memory key in Redis with TTL (30s) | Second caller fails fast / receives 409 Conflict | `await redis.StringSetAsync(key, token, ttl, When.NotExists);`<br>Release via atomic Lua script. |
-| **Multi-node cluster with Redis failover risk** (Mission-critical cross-node coordination) | **RedLock Algorithm** | Quorum-based lock across $N$ independent Redis masters ($N/2 + 1$) | Fails if majority quorum cannot be obtained | Use `Redlock.net` library with explicit TTL and fencing token. |
+| **External non-database resource coordination** (e.g. 3rd party API call, batch file export) | **Redis Distributed Lock (`StringSetAsync`)** | Distributed memory key in Redis with TTL (30s) | Second caller fails fast (API returns HTTP 409 / retries) | `await redis.StringSetAsync(key, token, ttl, When.NotExists);`<br>Release via atomic Lua script. |
+| **Multi-node cluster with Redis failover risk** (Mission-critical cross-node coordination) | **RedLock Algorithm** | Quorum-based lock across $N$ independent Redis masters ($N/2 + 1$) | Fails if majority quorum cannot be obtained | Use `RedLock.net` with explicit TTL + DB `rowversion`/epoch guard (Redis has no native fencing token). |
 | **Low-to-medium write contention** (e-commerce catalog update, web form submissions) | **SQL Server `rowversion` (OCC)** | Zero database locks held during read; validated at write | Fails on save; throws `DbUpdateConcurrencyException` | Add `[Timestamp] byte[] RowVersion` to EF Core entity; handle concurrency exception in `catch` block. |
 | **High-contention financial / inventory hotspots** (Flash sale ticket counter, bank account debit) | **SQL Pessimistic Lock (`UPDLOCK, HOLDLOCK`)** | Row-level lock held inside ACID transaction boundary | Concurrent transactions queue orderly; zero retries needed | `SELECT ... WITH (UPDLOCK, HOLDLOCK);`<br>Execute inside short ACID transaction. |
 | **Enterprise batch job coordination without Redis** (Nightly reconciliation on SQL Server) | **`sp_getapplock`** | SQL Server Lock Manager; bound to transaction | Wait or fail fast based on `@LockTimeout` | `EXEC sp_getapplock @Resource = 'NightlyRecon', @LockMode = 'Exclusive', @LockOwner = 'Transaction';` |
@@ -1355,7 +1367,7 @@ flowchart LR
                 SET Balance = Balance - @Amount 
                 WHERE AccountId = @AccountId AND Balance >= @Amount;";
 
-            int rows = await connection.ExecuteAsync(debitSql, transaction);
+            int rows = await connection.ExecuteAsync(debitSql, new { AccountId = message.AccountId, Amount = message.Amount }, transaction);
             if (rows == 0) throw new InsufficientFundsException();
 
             // 3. Commit both deduplication record and business data atomically
@@ -1708,7 +1720,7 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Request Units (RUs)** — normalized currency measuring database compute, memory, and IOPS
-- ⭐ **Partition key hot spotting** — disproportionate traffic directed to a single logical partition
+- ⭐ **Partition key hot spotting** — disproportionate traffic saturating a single physical partition (10,000 RU/s ceiling)
 - ⭐ **Retry-After header** — response metadata specifying wait duration before resubmitting throttled requests
 - **Rate limiting** — throttling requests exceeding configured database resource throughput
 - **CosmosClientOptions** — client configuration customizing retry policies and connection limits
@@ -1790,16 +1802,16 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 **Optimistic Concurrency Control** means validating entity version tags during updates to prevent concurrent overwrite conflicts.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "**Optimistic Concurrency Control (OCC)** is a lock-free strategy preventing the **lost update anomaly** by validating entity versions during writes. Cosmos DB attaches an **ETag**—a server-generated version identifier—to every document. When updating records, clients pass an **AccessCondition** with If-Match, ensuring the update succeeds only if the remote ETag remains unchanged. If a concurrent writer modifies the item first, the server returns **HTTP 412 Precondition Failed**, signaling our application to reload fresh state, re-evaluate business rules, and retry the update safely."
+> "**Optimistic Concurrency Control (OCC)** is a lock-free strategy preventing the **lost update anomaly** by validating entity versions during writes. Cosmos DB attaches an **ETag**—an opaque quoted version identifier (`_etag`)—to every document. When updating records in the v3 SDK, clients pass `ItemRequestOptions.IfMatchEtag` (HTTP `If-Match`), ensuring the update succeeds only if the remote ETag remains unchanged. If a concurrent writer modifies the item first, the server returns **HTTP 412 Precondition Failed**, signaling our app to reload and retry."
 
-**🧠 Easy Mental Model (Booking the Last Train Berth on IRCTC):**
-  * You and another traveler both see Seat 42 available. You both click 'Confirm'.
-  * The ticketing system checks the seat's version token—the first traveler gets the seat, and your screen refreshes showing 'Seat already booked, please select another'.
+**🧠 Easy Mental Model (Shared Wiki Page Edit Conflict):**
+  * You and a colleague both open the same wiki page at revision #5. You both click 'Save'.
+  * The first person's save advances the page to revision #6; when your save arrives still claiming `If-Match: #5`, the server blocks your blind overwrite with **HTTP 412** so you reload and merge cleanly.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Optimistic Concurrency Control (OCC)** — concurrency model detecting conflicting writes via version tags
-- ⭐ **ETag** — entity tag header representing a specific resource version
-- ⭐ **AccessCondition** — conditional check enforcing write execution only when ETags match
+- ⭐ **ETag** — entity tag HTTP header (`_etag` JSON property) representing a resource version
+- ⭐ **IfMatchEtag** — Cosmos v3 `ItemRequestOptions` enforcing HTTP `If-Match` validation on writes
 - **HTTP 412 Precondition Failed** — error returned when an entity's ETag has changed
 - **Lost update anomaly** — overwriting concurrent modifications due to uncoordinated write operations
 - **Read-modify-write** — workflow reading state, applying modifications, and writing back
@@ -1873,7 +1885,7 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  Optimistic Concurrency Control (OCC) in Cosmos DB relies on the internal `_etag` property generated as an alphanumeric timestamp hash by the backend storage engine on every document write. When updating, the client passes `ItemRequestOptions { IfMatchEtag = existingEtag }`, which maps to the HTTP header `If-Match: "etag"`. If the document was updated concurrently, the storage partition rejects the write with HTTP 412 (Precondition Failed), preserving data integrity with zero row locking.
+  Optimistic Concurrency Control (OCC) in Cosmos DB relies on the internal `_etag` property (an opaque quoted version string updated by the backend on every write, returned in the `ETag` HTTP header). When updating, the client passes `ItemRequestOptions { IfMatchEtag = existingEtag }`, which maps to the HTTP header `If-Match: "etag"`. If the document was updated concurrently, the storage partition rejects the write with HTTP 412 (Precondition Failed), preserving data integrity with zero row locking.
 
 
 **⚠️ Likely follow-up**
@@ -1889,7 +1901,7 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 ### 6.1 Memory Spikes & LOH Fragmentation on Large Uploads
 
 **⚡ One-line answer**
-**Large Object Heap** is a specialized managed memory segment storing objects eighty-five kilobytes and larger without compaction.
+**Large Object Heap** is a specialized managed memory segment storing objects 85,000 bytes and larger without default compaction.
 
 **🗣️ Spoken answer (30–45 seconds)**
 > "Allocating large byte buffers during file uploads places objects directly on the **Large Object Heap (LOH)**, which undergoes sweep-only garbage collection without automatic compaction. This leads to severe **LOH fragmentation**, exhausting addressable memory and inducing frequent full GC pauses. To resolve this, we implement **ArrayPool<T>**—a thread-safe buffer pool that rents and returns memory arrays instead of allocating new instances. Combining buffer pooling with **zero-allocation streaming** pipelines streams directly to Azure Blob Storage, reducing memory footprint by eighty percent."
@@ -1898,7 +1910,7 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
   * Instead of trying to dump a 20-liter water jar into your stomach all at once (allocating 100MB in RAM), you sip water continuously through a pipe as it arrives.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Large Object Heap (LOH)** — dedicated managed heap segment for objects eighty-five kilobytes or larger
+- ⭐ **Large Object Heap (LOH)** — dedicated managed heap segment for objects 85,000 bytes or larger
 - ⭐ **LOH fragmentation** — free memory holes caused by allocating and freeing large arrays
 - ⭐ **ArrayPool<T>** — shared pool recycling large memory arrays to prevent garbage collection
 - **Compaction** — defragmenting memory heaps by shifting surviving objects into contiguous space
@@ -2051,10 +2063,10 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 ### 7.1 Fixing Cyclic Deadlocks with `UPDLOCK, ROWLOCK`
 
 **⚡ One-line answer**
-**Cyclic deadlock** means two concurrent transactions hold shared locks while attempting to acquire incompatible exclusive locks.
+**Cyclic deadlock** means two or more transactions waiting on each other's locks in a cycle (e.g., lock conversion or reverse-order locks).
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "A **cyclic deadlock** occurs when two concurrent transactions read rows with shared locks and subsequently attempt **lock conversion** to exclusive locks on the same data. Because shared locks permit concurrent reads but block exclusive updates, both transactions stall until SQL Server terminates a **deadlock victim**. We eliminate this by applying **UPDLOCK**, a query hint acquiring update locks during the initial read. Paired with **ROWLOCK**—a hint forcing row-level lock granularity—competing transactions serialize immediately up front, preventing deadlocks entirely without application-level rollbacks."
+> "A **cyclic deadlock** occurs when two transactions block each other in a circular wait—either via reverse-order locking or a single-row **lock conversion** from Shared (`S`) to Exclusive (`X`) under `REPEATABLE READ`/`SERIALIZABLE`/`HOLDLOCK`. For read-modify-write patterns, we add **UPDLOCK** and **ROWLOCK** on the initial read. Because Update (`U`) locks allow plain `S` readers but block other `U` locks, competing writers queue up front instead of deadlocking."
 
 **🧠 Easy Mental Model (Two Cars on a Narrow One-Way Bridge):**
   * Two cars drive onto a narrow single-lane bridge from opposite directions. Both reach the middle and refuse to reverse—neither can move forward (Deadlock!).
@@ -2107,10 +2119,7 @@ public async Task CreateOrderAsync(CreateOrderCommand cmd, CancellationToken ct)
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  SQL Server implements a hierarchical locking engine (Database $
-ightarrow$ Table $
-ightarrow$ Page $
-ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Shared (S) lock and releases it immediately. If Transaction 1 and Transaction 2 both read row $R$, both hold S-locks. When both attempt to update $R$, both request an Exclusive (X) lock, which is incompatible with the other's S-lock. Neither can proceed, causing a cyclic lock conversion deadlock. The hint `WITH (UPDLOCK, ROWLOCK)` acquires an Update (U) lock during the initial read. Since U-locks are mutually incompatible with other U-locks, Transaction 2 must wait at the read phase, preventing deadlocks.
+  SQL Server implements a hierarchical locking engine (Database -> Table -> Page -> Row). When `S` locks are retained past the initial read (such as under `REPEATABLE READ`, `SERIALIZABLE`, or `HOLDLOCK`—note that default `READ COMMITTED` releases `S` locks immediately and suffers lost updates instead), two transactions reading row $R$ both hold `S`-locks and then deadlock trying to convert to `X`-locks. Adding `WITH (UPDLOCK, ROWLOCK)` acquires an Update (`U`) lock during the read; `U` locks are compatible with `S` (and `IS`) but incompatible with other `U` and `X` locks, forcing Transaction 2 to wait cleanly.
 
 
 **⚠️ Likely follow-up**
@@ -2125,7 +2134,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 **Lock escalation** is SQL Server's automatic conversion of numerous fine-grained row locks into a single table lock.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "**Lock escalation** is an internal SQL Server optimization that converts fine-grained row or page locks into an exclusive table lock to reduce lock memory consumption. When a transaction exceeds the **escalation threshold**—typically around five thousand locks on a single table—the engine escalates to a **table lock (X)**, blocking all concurrent queries. We prevent escalation by **batching updates**, modifying records in chunks of two thousand within loops, and ensuring proper indexing so queries avoid scanning full tables during modification."
+> "**Lock escalation** is SQL Server converting fine-grained row or page locks into a single **table lock** (`X` for writes, or `S` for `REPEATABLE READ`/`SERIALIZABLE` reads) to conserve lock memory. Once a single statement hits the **escalation threshold** of roughly 5,000 locks on a table or partition, escalation fires. We prevent this by **batching updates** in chunks of 2,000 rows and keeping indexes tight."
 
 **🧠 Easy Mental Model (Security Closing the Entire Mall):**
   * A shop has 5,000 visitors. Instead of checking people one by one, security locks down the entire shopping mall, trapping all shoppers!
@@ -2177,7 +2186,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  Each individual lock in SQL Server consumes ~96 bytes of memory in the lock manager. When a single statement acquires more than 5,000 locks on a single table or index partition, SQL Server triggers **Lock Escalation** to prevent lock manager memory exhaustion. It attempts to convert all row and page locks into a single table-level Exclusive lock (`TABLOCKX`). If granted, all concurrent reads and writes to that table are completely blocked until the transaction commits.
+  Each lock + owner in SQL Server consumes ~96 bytes total in the lock manager (64B lock block + 32B owner). When a single statement acquires more than 5,000 locks on a single table or index partition (HoBt), SQL Server triggers **Lock Escalation** to prevent lock manager memory exhaustion, converting row/page locks into a table lock (`X` for writes, `S` for `SELECT`s—or a partition lock if `LOCK_ESCALATION = AUTO` is set).
 
 
 **⚠️ Likely follow-up**
@@ -2195,7 +2204,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 **SemaphoreSlim** is an asynchronous synchronization primitive allowing non-blocking waits across different thread pool threads.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "In modern asynchronous C#, the standard lock statement fails because **Monitor** enforces **thread affinity**, requiring the exact acquiring thread to release the lock. Since async continuations resume on arbitrary thread pool workers, using lock across await produces compiler error CS1996 or throws **SynchronizationLockException**. Instead, **SemaphoreSlim** provides a **non-blocking wait** via WaitAsync, decoupling synchronization from specific OS threads. It enables throttling and async mutual exclusion while preventing **ThreadPool starvation**, making it the foundational primitive for scalable asynchronous microservices."
+> "In modern asynchronous C#, `lock (obj)` enforces **thread affinity** via `Monitor`, requiring the exact acquiring thread to release it. Putting `await` inside `lock` triggers compile-time error **CS1996** (and splitting `Monitor.Enter`/`Exit` across threads throws **SynchronizationLockException**). Instead, **SemaphoreSlim** provides a **non-blocking wait** via `WaitAsync()`, decoupling synchronization from OS threads and preventing **ThreadPool starvation**."
 
 **🧠 Memory hook**
   * `lock` is a biometric thumbprint scanner tied to one specific person.
@@ -2256,12 +2265,12 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
         }
     }
     ```
-  **🗣️ Production experience soundbite:**
-    > "In modern asynchronous C#, `lock (obj)` cannot be used because it enforces thread affinity. An async method resuming after an `await` executes on an arbitrary ThreadPool thread, throwing a `SynchronizationLockException`. If junior developers try to bypass this by calling `.GetAwaiter().GetResult()` inside a lock, they block the OS thread and cause thread pool starvation. We use `SemaphoreSlim(1, 1)` with `await WaitAsync()`, enabling non-blocking, thread-agnostic synchronization."
+  * **🗣️ Production experience soundbite:**
+    > "In asynchronous C#, `lock (obj)` cannot wrap `await` (compiler error CS1996), and splitting `Monitor.Enter`/`Exit` across async continuations throws `SynchronizationLockException`. Calling `.GetAwaiter().GetResult()` inside a `lock` instead blocks the ThreadPool thread and causes starvation. We use `SemaphoreSlim(1, 1)` with `await WaitAsync()`, enabling non-blocking, thread-agnostic synchronization."
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  `lock` compiles to `Monitor.Enter(obj, ref lockTaken)`. The CLR execution engine stores the owning thread's native OS Thread ID in the 4-byte/8-byte SyncBlock structure of the object header. In contrast, `SemaphoreSlim` uses a user-space integer count manipulated via atomic hardware CAS instructions (`Interlocked.CompareExchange`) and maintains an internal lock-free linked list of asynchronous waiter nodes (`TaskCompletionSourceCore`). Calling `await WaitAsync()` registers an asynchronous continuation without holding or blocking an OS thread.
+  `lock` compiles to `Monitor.Enter(obj, ref lockTaken)`. The CLR stores the owning managed Thread ID in the object header's thin lock (or an inflated SyncBlock entry). Internally, `SemaphoreSlim` synchronizes `m_currentCount` and its doubly-linked `TaskNode` async waiter queue using its own private `Monitor` lock (`lock (m_lockObj)`), returning a `Task` from `WaitAsync()` when contended without blocking the caller's OS thread.
 
 
 **⚠️ Likely follow-up**
@@ -2275,7 +2284,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 **Distributed lock** means a centralized coordination lease preventing multiple container pods from modifying identical resources concurrently.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "To prevent race conditions across pods processing identical webhooks, we combine an **idempotency key** with a **distributed lock**. Each incoming webhook payload includes a unique event identifier. When pods receive concurrent events, they attempt to acquire a distributed lock in Redis keyed by customer ID, configured with a short **time-to-live (TTL)** and a **fencing token**—a counter rejecting stale writes. Only the winning pod processes the payload, while losing pods observe the idempotency key in database records and return HTTP 200 without duplicate processing."
+> "To prevent race conditions across pods processing identical webhooks, we combine an **idempotency key** with a **distributed lock** or atomic DB unique check. Each webhook carries a unique event ID. Pods can use a short-TTL Redis lock on the customer key, backed by an inbox **unique constraint** in the database (note: Redis `SET NX` alone doesn't provide monotonic **fencing tokens**, so critical DB writes rely on `rowversion` or a monotonic sequence check to reject stale writes from GC-paused pods)."
 
 **🧠 Memory hook**
   * Two people at two different ATM machines across town trying to withdraw the entire bank balance at the exact same millisecond. The database version token or distributed lock ensures only the first transaction commits and the second is rejected.
@@ -2361,7 +2370,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 **Transactional outbox pattern** is an architectural pattern atomically saving database changes and outbound messages within one transaction.
 
 **🗣️ Spoken answer (30–45 seconds)**
-> "The **transactional outbox pattern** resolves the notorious **dual-write problem**, where updating a database and publishing to an event broker without distributed transactions leaves systems inconsistent upon failure. By inserting outbound events into a local outbox table inside the same **atomic transaction** as business entities, both succeed or fail together. An asynchronous **outbox processor**—such as a polling worker or CDC listener—reads unpublished messages, dispatches them to Azure Service Bus or RabbitMQ, and marks them dispatched, guaranteeing reliable **at-least-once delivery** across our microservices."
+> "The **transactional outbox pattern** resolves the classic **dual-write problem**, where updating a database and publishing to an event broker without distributed transactions leaves systems inconsistent upon failure. By inserting outbound events into a local outbox table inside the same **atomic transaction** as business entities, both succeed or fail together. An asynchronous **outbox processor**—such as a polling worker or CDC listener—reads unpublished messages, dispatches them to Azure Service Bus or RabbitMQ, and marks them dispatched, guaranteeing reliable **at-least-once delivery** across our microservices."
 
 **🧠 Memory hook**
   * Like writing an official business letter and placing it into your physical office 'Outgoing Mail' tray in one single motion. Even if the postal courier arrives 2 hours late or the internet is down, the letter is safely stored and will be delivered!
@@ -2437,10 +2446,9 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
+                // Use UPDLOCK, READPAST (SQL Server) or FOR UPDATE SKIP LOCKED (Postgres) so multiple pods don't claim the same batch!
                 var batch = await db.OutboxMessages
-                    .Where(m => m.ProcessedOnUtc == null)
-                    .OrderBy(m => m.OccurredOnUtc)
-                    .Take(100)
+                    .FromSqlRaw(@"SELECT TOP (100) * FROM dbo.OutboxMessages WITH (UPDLOCK, READPAST) WHERE ProcessedOnUtc IS NULL ORDER BY OccurredOnUtc")
                     .ToListAsync(stoppingToken);
 
                 foreach (var msg in batch)
@@ -2681,9 +2689,7 @@ ightarrow$ Row). In default `READ COMMITTED`, a `SELECT` statement acquires a Sh
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  SQL Server detects deadlocks using an internal background thread that periodically searches the lock manager graph for directed cycles (Wait-For Graph). Upon detecting a cycle, it terminates the process with the lowest CPU/log rollback cost (Error 1205). Extended Events (`system_health`) records the deadlock event into an XML deadlock report containing execution call stacks, lock resources (`KEY`, `PAGE`, `OBJECT`), and lock mode conversion states (`S` $
-ightarrow$ `X` or `U` $
-ightarrow$ `X`). Analyze the XML graph to determine lock acquisition order and insert supporting indexes or lock hints.
+  SQL Server detects deadlocks using an internal background thread that periodically searches the lock manager graph for directed cycles (Wait-For Graph). Upon detecting a cycle, it picks the victim by `DEADLOCK_PRIORITY` first, then by the lowest **transaction log rollback bytes** (Error 1205). Extended Events (`system_health`) records the XML deadlock report containing call stacks, lock resources (`KEY`, `PAGE`, `OBJECT`), and lock mode transitions (`S -> X` or `U -> X`).
 
 
 **⚠️ Likely follow-up**
@@ -2760,7 +2766,7 @@ ightarrow$ `X`). Analyze the XML graph to determine lock acquisition order and i
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  Azure Service Bus Sessions implement ordered virtual streams on top of a single physical queue. When a sender sets `ServiceBusMessage.SessionId`, the broker appends the message to an indexed partition sequence. Consumers invoke `AcceptNextSessionAsync()`, which locks the entire session partition to the consumer link for `MaxAutoRenewDuration`. No other consumer can acquire that `SessionId` until the lock is closed, ensuring strict FIFO processing without disabling multi-consumer queue scalability.
+  Azure Service Bus Sessions implement ordered virtual streams on top of a single physical queue. When a sender sets `ServiceBusMessage.SessionId`, the broker appends the message to an indexed session sequence. Consumers invoke `AcceptNextSessionAsync()`, which locks that session to the consumer link for the queue's **`LockDuration`** (auto-renewed by the SDK up to the client-side `MaxAutoRenewDuration`). No other consumer can acquire that `SessionId` until the lock is released, ensuring strict FIFO processing across competing consumers.
 
 
 **⚠️ Likely follow-up**
@@ -2834,8 +2840,20 @@ ightarrow$ `X`). Analyze the XML graph to determine lock acquisition order and i
                 }
             }
 
-            await item.Semaphore.WaitAsync(ct);
-            return new Releaser(_locks, key, item);
+            try
+            {
+                await item.Semaphore.WaitAsync(ct);
+                return new Releaser(_locks, key, item);
+            }
+            catch
+            {
+                lock (_locks)
+                {
+                    if (--item.RefCount == 0 && _locks.TryRemove(key, out _))
+                        item.Semaphore.Dispose();
+                }
+                throw;
+            }
         }
 
         private sealed class Releaser : IDisposable
@@ -3031,7 +3049,7 @@ ightarrow$ `X`). Analyze the XML graph to determine lock acquisition order and i
 
 
 * **📌 Deep Technical Mechanics & Architecture:**
-  The Cosmos DB Change Feed Processor implements a distributed worker architecture governed by a dedicated `leases` container. Each document in the lease container represents a physical partition range and stores an ownership token, an expiration timestamp, and an execution continuation token (`_continuationToken`). Running instances periodically poll and renew their leases. If pod counts change, the Change Feed Processor executes a dynamic partition rebalancing algorithm, redistributing partition leases across all available healthy workers.
+  The Cosmos DB Change Feed Processor implements a distributed worker architecture governed by a dedicated `leases` container. Each document in the lease container represents a physical partition range and stores an ownership token, an expiration timestamp, and a continuation token (`ContinuationToken`). Running instances periodically poll and renew their leases. If pod counts change, the Change Feed Processor executes a dynamic partition rebalancing algorithm, redistributing partition leases across all available healthy workers.
 
 
 **⚠️ Likely follow-up**
@@ -3048,9 +3066,7 @@ ightarrow$ `X`). Analyze the XML graph to determine lock acquisition order and i
 > "Because **two-phase commit (2PC)** creates blocking dependencies and poor fault tolerance, we manage distributed transactions using the **Saga pattern**. A saga coordinates a series of local transactions spanning multiple microservices. If any intermediate step fails, the workflow executes a **compensating transaction**—an explicit undo action, such as releasing reserved inventory or issuing refunds. We prefer a **Saga orchestrator**, a centralized state machine directing message commands and compensations, over decentralized **choreography**, making complex enterprise workflows observable and resilient."
 
 **🧠 Memory hook**
-  * Booking a vacation trip: Flight $
-ightarrow$ Hotel $
-ightarrow$ Rental Car. You pay for each one individually. If the rental car is sold out, you don't stay stranded—you call the hotel and airline to issue refunds (compensating actions) in reverse order!
+  * Booking a vacation trip: Flight -> Hotel -> Rental Car. You pay for each one individually. If the rental car is sold out, you don't stay stranded—you call the hotel and airline to issue refunds (compensating actions) in reverse order!
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Saga pattern** — distributed transaction architecture managing local transactions and rollbacks
@@ -3061,9 +3077,7 @@ ightarrow$ Rental Car. You pay for each one individually. If the rental car is s
 - **Two-phase commit (2PC)** — blocking distributed transaction protocol avoided in microservices
 
 **💻 Code**
-  * **Scenario:** Travel booking portal executing Flight Booking ($500) $
-ightarrow$ Hotel Booking ($300) $
-ightarrow$ Rental Car ($100). The rental car API fails due to zero inventory.
+  * **Scenario:** Travel booking portal executing Flight Booking ($500) -> Hotel Booking ($300) -> Rental Car ($100). The rental car API fails due to zero inventory.
   * **❌ Bad Junior Approach:** Calling HTTP endpoints sequentially inside a `try/catch` and assuming throwing an exception 'rolls back' previous services. The flight and hotel remain booked and charged, while the customer gets no car!
   * **✅ Senior Production Code (Orchestrated Saga with MassTransit State Machine):**
     ```csharp

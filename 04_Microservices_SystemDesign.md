@@ -115,7 +115,7 @@ A: Worker pods query the outbox table using skip-locked hints [WITH UPDLOCK, REA
 | CDC Log Tailing | Sub-100 milliseconds | Near zero operational impact | Requires Debezium or Kafka |
 
 **🔬 Under the hood (optional)**
-Log-based CDC connects to the database as a replication slave, parsing the PostgreSQL Write-Ahead Log (WAL) or SQL Server transaction log. It streams committed row modifications without running expensive SQL queries against production table indexes.
+Log-based CDC for PostgreSQL connects over the logical replication protocol (`pgoutput`) to stream committed WAL changes. For SQL Server, SQL Server's own CDC capture agent writes transaction log changes to `cdc.*_CT` tables, which Debezium polls via `SELECT`—avoiding direct locking queries on live business tables.
 
 ---
 
@@ -144,12 +144,18 @@ An elevator call button; pressing it repeatedly keeps the light on and brings th
 // ❌ Naive consumer charges customer on every duplicate delivery
 public async Task HandleAsync(OrderPlaced msg) => await _bank.ChargeAsync(msg.Total);
 
-// ✅ Inbox pattern: atomic deduplication via database unique constraint
+// ✅ Inbox pattern: atomic PK/unique insert inside transaction before/with idempotent side effects
 public async Task HandleAsync(OrderPlaced msg, AppDbContext db, CancellationToken ct) {
-    if (await db.Inbox.AnyAsync(x => x.MessageId == msg.Id, ct)) return;
-    await _bank.ChargeAsync(msg.Total);
+    using var tx = await db.Database.BeginTransactionAsync(ct);
     db.Inbox.Add(new InboxRecord(msg.Id));
-    await db.SaveChangesAsync(ct);
+    try {
+        await db.SaveChangesAsync(ct); // Fails immediately with 2627/23505 on concurrent duplicate!
+    } catch (DbUpdateException) {
+        return; // Duplicate already recorded
+    }
+    // Call external bank with msg.Id as idempotency key (or publish via Outbox)
+    await _bank.ChargeAsync(msg.Total, idempotencyKey: msg.Id, ct);
+    await tx.CommitAsync(ct);
 }
 ```
 
@@ -165,7 +171,7 @@ A: Redis keys should store an in-flight status with a short expiration timeout [
 | Natural Domain Key | Near zero overhead | Built into domain schema | Unique user registration |
 
 **🔬 Under the hood (optional)**
-Declaring `MessageId` as the unique clustered index in the inbox table causes the database engine to check B-Tree leaf pages on insert. If duplicate, it throws error 2627 in SQL Server or 23505 in Postgres, rolling back the transaction in microseconds.
+Declaring `MessageId` as the `PRIMARY KEY` (`CLUSTERED` in SQL Server, non-clustered unique B-Tree index on a heap table in Postgres) rejects duplicate inserts immediately, raising error 2627/2601 in SQL Server or 23505 in Postgres.
 
 ---
 
@@ -217,7 +223,7 @@ A: Avoid CQRS for simple CRUD services where reads and writes share the same sch
 | Optimization | Invariant integrity, validation | Sub-millisecond read latency |
 
 **🔬 Under the hood (optional)**
-Bypassing the EF Core ChangeTracker on read queries avoids allocating identity maps and property snapshot objects in memory. Dapper maps TDS network packets directly into target DTO structs, significantly lowering Gen 0 garbage collection frequency on high-throughput read endpoints.
+Bypassing the EF Core ChangeTracker on read queries avoids allocating identity maps and property snapshot objects in memory. Dapper maps database network packets directly into target DTO classes or structs, significantly lowering Gen 0 garbage collection frequency on high-throughput read endpoints.
 
 ---
 
@@ -225,7 +231,7 @@ Bypassing the EF Core ChangeTracker on read queries avoids allocating identity m
 *Commonly asked at: Swiggy, Morgan Stanley, Barclays, Walmart*
 
 **⚡ One-line answer**
-**YARP** means a reverse proxy toolkit terminating external REST traffic and routing internal gRPC binary calls across services.
+**YARP** is a high-performance ASP.NET Core reverse proxy toolkit for HTTP/1.1, HTTP/2, gRPC, and WebSockets that centralizes edge routing, auth, and throttling.
 
 **🗣️ Spoken answer (30–45 seconds)**
 We deploy an edge gateway using **YARP**, a high-performance Microsoft toolkit for building .NET reverse proxy gateways. The gateway terminates public HTTPS traffic, validates tokens, and applies rate limiting. External clients use REST over JSON for browser compatibility. For internal service calls, we use gRPC over HTTP/2. It relies on **Protocol Buffers**, a language-neutral binary serialization format producing compact network messages. It also provides **HTTP/2 multiplexing**, which is transmitting multiple concurrent bidirectional requests across a single TCP connection, reducing latency across the service mesh.
@@ -267,7 +273,7 @@ A: Standard web browsers lack low-level HTTP/2 frame control and cannot access g
 | Gateway | Terminates TLS and routing | High-speed internal mesh |
 
 **🔬 Under the hood (optional)**
-Protocol Buffers use varint numeric encoding and tag-length-value binary formatting. HTTP/2 frames binary messages with HPACK header compression, eliminating TCP slow-start round trips and reducing kernel socket descriptor counts under high concurrency.
+Protocol Buffers use varint numeric encoding and tag-length-value binary formatting. HTTP/2 frames binary messages with HPACK header compression over one persistent TCP connection, avoiding repeated handshakes and slow-start phases from opening multiple connections (though the shared connection still undergoes initial TCP slow-start).
 
 ---
 
@@ -318,7 +324,7 @@ A: A bulkhead restricts the maximum number of concurrent requests allowed to acc
 | Bulkhead | Active concurrent calls limit | Rejects excess concurrent calls | Isolates thread consumption |
 
 **🔬 Under the hood (optional)**
-Polly v8 was redesigned for zero allocations using memory-efficient structs. When a circuit breaker is in the Open state, incoming executions evaluate an atomic memory pointer and throw a BrokenCircuitException in nanoseconds, eliminating thread dispatch overhead.
+Polly v8 was redesigned for low/zero allocations on hot paths using memory-efficient structs. When a circuit breaker is in the Open state, incoming calls inspect an atomic state pointer and fail fast by throwing a `BrokenCircuitException` in microseconds without waiting on network I/O.
 
 ---
 
@@ -379,14 +385,14 @@ The W3C `traceparent` header format is `00-4bf92f3577b34da6a3ce929d0e0e4736-00f0
 **High-Level Design** means an end-to-end architecture describing components, data flows, and boundaries for large-scale operations.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Our checkout **High-Level Design**, a system architecture describing components, data flows, and network boundaries, protects backends from traffic spikes. At the perimeter, an API Gateway authenticates users and throttles requests. To protect inventory, we execute an **atomic decrement**, an in-memory Redis operation decrementing stock atomically to prevent overselling before touching databases. Orders then buffer into Kafka partitioned by customer ID. Consumer pods process orders sequentially, driving a **Saga orchestrator**, a central service coordinating discrete transactional steps across business microservices. If payments fail, compensating rollbacks release reserved stock.
+Our checkout **High-Level Design**, a system architecture describing components, data flows, and network boundaries, protects backends from traffic spikes. At the perimeter, an API Gateway authenticates users and throttles requests. To protect inventory, we execute an **atomic decrement**, an in-memory Redis Lua operation decrementing stock atomically to prevent overselling before touching databases. Orders then buffer into Kafka partitioned by customer ID. Consumer pods process orders sequentially, driving a **Saga orchestrator**, a central service coordinating discrete transactional steps across business microservices. If payments fail, **compensating transactions** release reserved stock.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **High-Level Design** — system architecture describing components, data flows, and network boundaries
 - ⭐ **Atomic decrement** — in-memory Redis operation decrementing stock atomically to prevent overselling
 - ⭐ **Saga orchestrator** — central service coordinating discrete transactional steps across business microservices
 - **Kafka partitioning** — distributing messages across partitions using keys to guarantee strict ordering
-- **Compensating rollback** — semantic reversal executed when a downstream transaction step fails
+- **Compensating transaction** — forward semantic reversal executed when a downstream transaction step fails
 - **Ingress buffering** — queueing high-volume traffic to protect backend transactional databases from overload
 
 **🧠 Memory hook**
@@ -397,12 +403,10 @@ A movie ticket booking portal; seats hold in memory for ten minutes, and release
 // ❌ Querying relational database directly during high-concurrency flash sale
 var item = await db.Items.FindAsync(id); // Table locks crash under load!
 
-// ✅ Ingress buffering with atomic Redis stock reservation
-var stockLeft = await _redis.StringDecrementAsync($"stock:{itemId}");
-if (stockLeft < 0) {
-    await _redis.StringIncrementAsync($"stock:{itemId}");
-    return Conflict("Item sold out.");
-}
+// ✅ Atomic Lua reservation: rejects sold-out calls in 1 Redis call without double-writing DECR+INCR
+const string lua = "local s=tonumber(redis.call('get',KEYS[1])); if s and s>=tonumber(ARGV[1]) then redis.call('decrby',KEYS[1],ARGV[1]); return 1 end return 0";
+var reserved = (int)await _redis.ScriptEvaluateAsync(lua, new RedisKey[] { $"stock:{itemId}" }, new RedisValue[] { 1 });
+if (reserved == 0) return Conflict("Item sold out.");
 ```
 
 **⚠️ Likely follow-up**
@@ -471,7 +475,7 @@ A: The orchestrator persists its state machine transition checkpoint in a durabl
 | Step 4 | Notification Service | Send confirmation email | Send order cancellation email |
 
 **🔬 Under the hood (optional)**
-Enterprise state machines like MassTransit Automatonymous or Temporal represent workflow states using explicit state tables. When an event arrives, the engine acquires a row lock on the Saga correlation record, evaluates transition guards, invokes the remote activity, and updates the state column in a single local transaction.
+Enterprise state machines like MassTransit Automatonymous represent workflow states using explicit state tables (acquiring a row lock on the Saga correlation record and updating the state column in a local transaction), whereas durable execution engines like **Temporal** append workflow/activity events to an immutable execution history and deterministically replay workflow code.
 
 ---
 
@@ -482,11 +486,11 @@ Enterprise state machines like MassTransit Automatonymous or Temporal represent 
 **Architectural trade-off** means deliberately balancing competing qualities like consistency, latency, and operational complexity for business needs.
 
 **🗣️ Spoken answer (30–45 seconds)**
-I defend designs by articulating an **architectural trade-off**, deliberately balancing competing engineering qualities like latency, consistency, and cost. Rather than defending one pattern dogmatically, I ground choices in the **CAP theorem**, a distributed principle balancing consistency and availability during network partitions, explaining why our checkout favors availability and eventual consistency. I lead the discussion with **failure mode analysis**, which is systematic evaluation of how components behave during outages and crashes. Explaining concrete recovery mechanisms for poison messages, database outages, and network timeouts demonstrates authentic production engineering leadership.
+I defend designs by articulating an **architectural trade-off**, deliberately balancing competing engineering qualities like latency, consistency, and cost. Rather than defending one pattern dogmatically, I ground choices in the **CAP theorem**—which states that during a network partition, a distributed data store must choose between linearizability (CP) and availability (AP)—explaining why our checkout favors availability and eventual consistency. I lead the discussion with **failure mode analysis**, systematically evaluating how components behave during outages, poison messages, and crashes.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Architectural trade-off** — deliberately balancing competing qualities like latency, consistency, and cost
-- ⭐ **CAP theorem** — distributed principle balancing consistency and availability during network partitions
+- ⭐ **CAP theorem** — theorem stating distributed stores choose linearizability (CP) or availability (AP) during partitions
 - ⭐ **Failure mode analysis** — systematic evaluation of how components behave during outages and crashes
 - **Latency SLA** — contractual agreement defining acceptable response latency boundaries
 - **Read-to-write ratio** — ratio between query retrieval operations and state mutation commands

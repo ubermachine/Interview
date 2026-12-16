@@ -81,7 +81,7 @@ We choose communication protocols based on clients and coupling. Public clients 
 - ⭐ **Protocol Buffers** — compact binary serialization format packing strongly typed structured data efficiently
 - ⭐ **HTTP/2 multiplexing** — sending multiple concurrent requests bidirectionally over a single TCP connection
 - ⭐ **At-least-once delivery** — messaging reliability guarantee ensuring published events are delivered without loss
-- **Head-of-line blocking** — queue transmission bottleneck where slow requests delay subsequent packet delivery
+- **Head-of-line blocking** — HTTP/1.1 app-layer request blocking (solved by HTTP/2) vs TCP packet-loss stalls (still affects HTTP/2; solved by HTTP/3 QUIC)
 - **Consumer backpressure** — flow control mechanism regulating message consumption based on worker capacity
 - **Temporal coupling** — synchronous dependency where callers block until downstream callees respond
 
@@ -112,7 +112,7 @@ A: Web browsers cannot directly manipulate raw HTTP/2 frames or enforce trailing
 | Event Bus | TCP (Kafka/AMQP) | Binary or JSON payload | Decoupled asynchronous | Multi-service business workflows |
 
 **🔬 Under the hood (optional)**
-HTTP/2 multiplexing splits messages into binary frames tagged with a stream identifier. Multiple logical requests share one physical TCP connection, eliminating TCP slow-start handshakes and reducing kernel socket descriptor counts under high concurrency.
+HTTP/2 multiplexing splits messages into binary frames tagged with a stream identifier. Multiple logical requests share one persistent TCP connection, avoiding *additional* TCP handshakes and per-connection slow-start phases while reducing kernel socket counts (note the single shared TCP connection still undergoes initial slow-start and transport-layer HoL blocking on packet loss).
 
 ---
 
@@ -130,7 +130,7 @@ We coordinate distributed transactions using the **Saga pattern**, a sequence of
 - ⭐ **Saga orchestration** — central coordinator executing workflow steps and triggering compensating transactions
 - ⭐ **Compensating transaction** — semantic undo action reversing the business impact of committed writes
 - **Idempotent retries** — repeating operations safely without duplicate business side effects
-- **Two-Phase Commit** — blocking consensus protocol holding distributed row locks across network boundaries
+- **Two-Phase Commit** — blocking atomic commitment protocol holding locks across network boundaries during prepare/commit phases
 - **Semantic lock** — application-level status flag preventing concurrent conflicting entity modifications
 
 **🧠 Memory hook**
@@ -214,7 +214,7 @@ A: Polling requires recurring SQL queries that consume database CPU and I/O [pol
 | Log Tailing (CDC) | Sub-100 milliseconds | Near zero query impact | Requires Debezium / Kafka Connect |
 
 **🔬 Under the hood (optional)**
-Debezium parses PostgreSQL Write-Ahead Logs (WAL) using the test_decoding or pgoutput logical replication plugins. It extracts outbox table mutations from the log stream before they hit physical heap blocks, converting them into JSON Kafka messages without locking database tables.
+Debezium connects to PostgreSQL via the logical replication protocol using the `pgoutput` plugin, streaming **committed** outbox table mutations decoded from the Write-Ahead Log (WAL) into Kafka without locking tables (monitor replication slots so stalled connectors don't retain WAL and fill primary disk). For SQL Server, SQL Server's internal CDC agent writes changes into `cdc.*_CT` tables, which Debezium polls via `SELECT`.
 
 ---
 
@@ -261,7 +261,7 @@ A: If a node crashes mid-operation, the key remains marked in flight until its e
 | Entity Primary Key | Natural domain constraint | Zero extra cost | Storage engine integrity |
 
 **🔬 Under the hood (optional)**
-Redis executes `SET key val NX EX 86400` in a single-threaded event loop, ensuring atomic evaluation without thread locks. In SQL Server and PostgreSQL, unique clustered indexes reject duplicate inserts by checking B-Tree leaf pages, throwing errors 2627 or 23505 immediately.
+Redis executes `SET key val NX EX 86400` in a single-threaded event loop, ensuring atomic evaluation without thread locks. In SQL Server (clustered/non-clustered unique index) and PostgreSQL (non-clustered B-Tree unique index on heap table), unique checks reject duplicate inserts immediately, raising errors 2627/2601 (SQL Server) or 23505 (Postgres).
 
 ---
 
@@ -272,7 +272,7 @@ Redis executes `SET key val NX EX 86400` in a single-threaded event loop, ensuri
 **YARP** is a high-performance reverse proxy toolkit for ASP.NET Core routing client requests and centralizing edge concerns.
 
 **🗣️ Spoken answer (30–45 seconds)**
-In modern .NET architectures, we implement our edge gateway using **YARP**, a high-performance Microsoft toolkit for building .NET reverse proxy gateways. Placing YARP at the edge shields backend services and centralizes **authentication offload**, meaning validating security tokens at the network perimeter before routing requests internally. This simplifies downstream services by passing pre-validated user claims. Furthermore, the gateway enforces **rate limiting**, which is throttling incoming requests per client IP to protect service capacity using sliding-window algorithms in Redis. This prevents denial-of-service spikes and ensures predictable backend latency.
+In modern .NET architectures, we implement our edge gateway using **YARP**, a high-performance Microsoft toolkit for building .NET reverse proxy gateways. Placing YARP at the edge shields backend services and centralizes **authentication offload**, meaning validating security tokens at the network perimeter before routing requests internally. This simplifies downstream services by passing pre-validated user claims. Furthermore, the gateway enforces **rate limiting**, throttling incoming requests per client or tenant (in-memory on a single node or Redis-backed across a cluster) to prevent DoS spikes and protect backend latency.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **YARP** — high-performance Microsoft toolkit for building .NET reverse proxy gateways
@@ -362,7 +362,7 @@ A: Without jitter, all failing client instances retry at the exact same synchron
 | Bulkhead | Limits concurrent requests | High concurrent executions | Resource starvation across APIs |
 
 **🔬 Under the hood (optional)**
-Polly v8 was redesigned for zero allocations using structs and memory-efficient delegates. In the Open circuit breaker state, incoming requests fail within nanoseconds by checking atomic memory state counters, without allocating tasks or dispatching ThreadPool worker threads.
+Polly v8 was redesigned for low/zero allocations on hot paths using structs and `ValueTask`. In the Open circuit breaker state, incoming calls fail fast in microseconds by checking atomic state counters without hitting the network.
 
 ---
 
@@ -417,7 +417,7 @@ A: After submitting a command, the frontend can optimistically render the expect
 | Scalability | Optimized for write transactional safety | Scaled horizontally via read replicas |
 
 **🔬 Under the hood (optional)**
-MediatR pipeline behaviors construct a delegate chain using nested function pointers. When `IMediator.Send` is invoked, each registered behavior executes in dependency injection registration order before calling the inner handler, allocating minimal intermediate state.
+MediatR pipeline behaviors construct a nested chain using managed delegates (`RequestHandlerDelegate<TResponse>`). When `IMediator.Send` is invoked, each registered behavior executes in dependency injection registration order before calling the inner handler, allocating minimal intermediate state.
 
 ---
 
@@ -500,10 +500,10 @@ Never jump to drawing boxes. Start by establishing the non-functional requiremen
 * **Peak Traffic:** 50,000 Checkout Requests/sec (RPS) at 12:00:00 AM IST.
 * **Inventory Constraints:** 10,000 units of iPhone 15 at 50% discount. Overselling is a multi-crore legal and brand disaster.
 * **Latency SLA:** p99 latency < 250ms for checkout confirmation.
-* **Availability:** 99.99% (Maximum allowable downtime: 4.3 seconds during the flash sale).
+* **Availability:** 99.99% (Maximum allowable downtime: ~0.72 seconds over the 2-hour flash sale).
 * **Storage Calculation:**
-  * 50,000 orders/sec $	imes$ 1 KB per order payload = 50 MB/sec ingestion.
-  * Over a 2-hour sale window: 50 MB/sec $	imes$ 7,200s $pprox$ 360 GB of order data.
+  * 50,000 orders/sec × 1 KB per order payload = 50 MB/sec ingestion.
+  * Over a 2-hour sale window: 50 MB/sec × 7,200s ≈ 360 GB of order data.
 
 #### 2. Scenario B: UPI Payment Processing Switch (PhonePe / GPay)
 * **Peak Traffic:** 10,000 transactions/sec (TPS).
@@ -558,14 +558,18 @@ flowchart TD
 ### Stage 3: Deep Dive on Core Production Mechanics & Failure Modes (Next 15 Minutes)
 This is where 80% of candidates fail. You must explain how the system survives under extreme stress:
 
-#### 1. Preventing Overselling via Atomic Redis Lua Script:
+#### 1. Preventing Overselling via Atomic Redis Lua Script (Sharded + Idempotent):
 Relational database queries (`UPDATE Inventory SET Stock = Stock - 1 WHERE Stock > 0`) cannot handle 50,000 concurrent requests on a single row without massive row-lock queues and deadlocks.  
-We pre-load stock counts into **Redis Cluster** and execute an atomic Lua script that decrements in sub-milliseconds:
+Note two production traps: (a) a single `stock:item_99` key hits **one hash slot on one Redis Cluster primary shard**—so for extreme hot SKUs, shard stock across buckets (`stock:item_99:{0..15}`); (b) calling Redis `DECRBY` before a separate Postgres commit is itself a Redis→Postgres dual-write (if Postgres fails, run compensation or TTL-based reservation expiry, and enforce `CHECK (stock >= 0)` in Postgres). Also include an `idempotency_key` inside the Lua script so 5G client retries don't reserve stock twice:
 
 ```lua
--- Atomic Lua Script executed on Redis (Sub-1ms execution)
--- KEYS[1]: Item stock key (e.g., "stock:item_99")
+-- Atomic Idempotent Lua Script executed on Redis (Sub-1ms execution)
+-- KEYS[1]: Item stock bucket (e.g., "stock:item_99:3")
+-- KEYS[2]: Idempotency key (e.g., "resv:order_123")
 -- ARGV[1]: Quantity to reserve (e.g., "1")
+if redis.call('exists', KEYS[2]) == 1 then
+    return 2 -- Duplicate retry: already reserved!
+end
 local stock = tonumber(redis.call('get', KEYS[1]))
 local quantity = tonumber(ARGV[1])
 
@@ -575,6 +579,7 @@ end
 
 if stock >= quantity then
     redis.call('decrby', KEYS[1], quantity)
+    redis.call('set', KEYS[2], quantity, 'EX', 600)
     return 1 -- Reservation Successful
 else
     return 0 -- Insufficient Stock (Sold Out)
@@ -582,10 +587,10 @@ end
 ```
 
 #### 2. Dual-Write Elimination via Debezium CDC:
-The Order Service never calls Kafka directly. It writes the order and outbox record to PostgreSQL in one local ACID transaction. Debezium streams outbox records into Kafka in sub-10ms.
+The Order Service never calls Kafka directly. It writes the order and outbox record to PostgreSQL in one local ACID transaction, and Debezium streams committed outbox records to Kafka (monitor WAL slot lag and archive old outbox rows, plus handle read-your-own-writes in the UI if CDC lags by a few seconds).
 
 #### 3. Handling UPI Bank Switch Timeouts:
-When communicating with the Remitter Bank CBS via NPCI, bank connections frequently drop after 2 seconds. The Payment Switch must NEVER mark the transaction as failed immediately. It transitions the payment to `PENDING` and triggers an automated reconciliation polling worker that queries the NPCI UPI transaction status API every 30 seconds for 5 minutes before determining final success or compensation.
+When communicating with the Remitter Bank CBS via NPCI, bank connections frequently drop after 2 seconds. The Payment Switch must NEVER mark the transaction as failed immediately. It transitions the payment to `PENDING`, relies on NPCI async callbacks plus **exponential backoff with jitter** status checks (avoiding synchronized 30-second polling storms across thousands of pending txns), and reconciles edge cases via T+1 NPCI settlement files.
 
 ---
 
@@ -682,17 +687,18 @@ namespace Enterprise.DistributedSystems.Saga
 
         public async Task<bool> ExecuteSagaAsync(OrderCheckoutContext ctx, CancellationToken ct)
         {
-            var currentState = SagaState.Initial;
+            // Persist initial state & every transition to a durable DB table (never RAM only!)
+            var state = await _sagaRepo.LoadOrCreateAsync(ctx.OrderId, SagaState.Initial, ct);
             _logger.LogInformation("Starting Checkout Saga for Order {OrderId}", ctx.OrderId);
 
             // Step 1: Reserve Inventory
             bool stockOk = await _inventory.ReserveStockAsync(ctx.OrderId, ctx.Sku, ctx.Quantity, ct);
             if (!stockOk)
             {
-                _logger.LogWarning("Saga Aborted: Stock reservation failed for {OrderId}", ctx.OrderId);
+                await _sagaRepo.SaveStateAsync(ctx.OrderId, SagaState.Failed, ct);
                 return false;
             }
-            currentState = SagaState.StockReserved;
+            await _sagaRepo.SaveStateAsync(ctx.OrderId, SagaState.StockReserved, ct);
 
             // Step 2: Charge Payment (Pivot Transaction)
             bool paymentOk = false;
@@ -707,19 +713,14 @@ namespace Enterprise.DistributedSystems.Saga
 
             if (!paymentOk)
             {
-                // Pivot Failed: Execute Backward Compensation
-                _logger.LogWarning("Payment failed for Order {OrderId}. Initiating compensation...", ctx.OrderId);
-                currentState = SagaState.Compensating;
-
-                // Guaranteed compensation with CancellationToken.None to prevent cancellation drops
+                // Pivot Failed: Record compensation state and enqueue durable retry/DLQ if release fails
+                await _sagaRepo.SaveStateAsync(ctx.OrderId, SagaState.Compensating, CancellationToken.None);
                 await _inventory.ReleaseStockAsync(ctx.OrderId, ctx.Sku, ctx.Quantity, CancellationToken.None);
-                
-                currentState = SagaState.Failed;
+                await _sagaRepo.SaveStateAsync(ctx.OrderId, SagaState.Failed, CancellationToken.None);
                 return false;
             }
 
-            currentState = SagaState.PaymentCaptured;
-            _logger.LogInformation("Checkout Saga Completed Successfully for Order {OrderId}", ctx.OrderId);
+            await _sagaRepo.SaveStateAsync(ctx.OrderId, SagaState.PaymentCaptured, CancellationToken.None);
             return true;
         }
     }
@@ -769,13 +770,9 @@ namespace Enterprise.DistributedSystems.Resilience
                     Delay = TimeSpan.FromMilliseconds(200),
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = true,
-                    ShouldHandle = new PredicateCheck<RetryPredicateArguments<HttpResponseMessage>>(args =>
-                    {
-                        var response = args.Outcome.Result;
-                        return ValueTask.FromResult(
-                            args.Outcome.Exception is HttpRequestException ||
-                            (response != null && (int)response.StatusCode >= 500));
-                    }),
+                    ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
+                        .Handle<HttpRequestException>()
+                        .HandleResult(response => (int)response.StatusCode >= 500),
                     OnRetry = args =>
                     {
                         logger.LogWarning("Retry attempt #{Attempt} after delay {Delay}ms for {Key}", 

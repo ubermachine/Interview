@@ -76,7 +76,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidAudience = "api://finance-service",
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero // Critical: eliminate default 5-minute grace period!
+            RequireExpirationTime = true,
+            RequireSignedTokens = true,
+            ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
+            ClockSkew = TimeSpan.Zero // Tighten default 5-minute drift allowance when clocks are NTP-synced
         };
     });
 ```
@@ -109,15 +112,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 
 #### 4. Minimal Resource-Based Authorization Check (C#)
 ```csharp
-// Imperative check: ensures current user owns the target invoice
-[HttpGet("api/invoices/{id:guid}")]
-public async Task<IActionResult> GetInvoice(Guid id, [FromServices] IAuthorizationService authService)
+// Imperative check: return 404 when hiding cross-tenant/user resource existence (anti-enumeration / BOLA),
+// and return Forbid() (403) for action/role-level policy failures when resource existence is not secret.
+[HttpPost("api/invoices/{id:guid}/approve")]
+public async Task<IActionResult> ApproveInvoice(Guid id, [FromServices] IAuthorizationService authService)
 {
-    var invoice = await _db.Invoices.FindAsync(id);
-    if (invoice == null) return NotFound();
+    var tenantId = Guid.Parse(User.FindFirstValue("tenant_id")!);
+    var invoice = await _db.Invoices.FirstOrDefaultAsync(i => i.Id == id && i.TenantId == tenantId);
+    if (invoice == null) return NotFound(); // Prevents cross-tenant ID enumeration
 
-    var result = await authService.AuthorizeAsync(User, invoice, "InvoiceOwnerPolicy");
-    return result.Succeeded ? Ok(invoice) : Forbid();
+    var result = await authService.AuthorizeAsync(User, invoice, "InvoiceApprovalPolicy");
+    return result.Succeeded ? Ok(invoice) : Forbid(); // 403: tenant user lacks approval authority
 }
 ```
 
@@ -132,12 +137,12 @@ public async Task<IActionResult> GetInvoice(Guid id, [FromServices] IAuthorizati
 **Authentication** is verifying caller identity, while authorization evaluates permissions against populated claims.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**Authentication** verifies digital identity by validating credentials, whereas **authorization** evaluates permissions to determine whether that authenticated user can access an endpoint. In ASP.NET Core, AddJwtBearer validates a JSON Web Token against an identity provider's JWKS endpoint, populating the **ClaimsPrincipal** in HttpContext. A JWT consists of a header, payload, and signature. By default, Microsoft adds five minutes of tolerance; we must explicitly set zero **ClockSkew**—the allowable time difference between servers—to eliminate the security window where expired tokens remain accepted.
+**Authentication** verifies claimed identity by validating credentials, tokens, or certificates, whereas **authorization** evaluates permissions to determine whether an authenticated user can access an endpoint. In ASP.NET Core, `AddJwtBearer` validates a JSON Web Token against an identity provider's JWKS discovery endpoint, populating the **ClaimsPrincipal** in `HttpContext`. A signed JWT consists of a header, payload, and signature. By default, Microsoft adds five minutes of tolerance; setting **ClockSkew**—the configurable server clock-drift allowance—to `TimeSpan.Zero` (or a tight tolerance with NTP-synced clocks) closes the window where expired tokens remain accepted.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Authentication** — verifying digital identity by validating credentials or tokens
+- ⭐ **Authentication** — verifying claimed identity by validating credentials, tokens, or certificates
 - ⭐ **ClaimsPrincipal** — runtime security principal holding authenticated user identities
-- ⭐ **ClockSkew** — grace period tolerance for clock drift set to zero
+- ⭐ **ClockSkew** — configurable server clock-drift tolerance (defaults to 5 minutes in .NET; often tightened to `TimeSpan.Zero` when clocks are NTP-synced)
 - **Authorization** — policy-based evaluation determining permitted actions on resources
 - **JWKS endpoint** — identity provider URL publishing public keys for token validation
 - **AddJwtBearer** — middleware handler validating JWT signatures and claims
@@ -162,7 +167,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidAudience = "api://payment-gateway",
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero, // ELIMINATE 5-minute expired token loophole!
+            RequireExpirationTime = true,
+            RequireSignedTokens = true,
+            ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
+            ClockSkew = TimeSpan.Zero, // Tightens default 5-minute clock-drift window
             ValidateIssuerSigningKey = true
         };
     });
@@ -171,7 +179,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 **⚠️ Likely follow-up**  
   * **The Trap:** Believing that because a JWT is Base64URL encoded, its contents are private or encrypted. Anyone can paste a JWT into `jwt.io` and view every claim in plaintext! Never put passwords, Aadhaar/SSN numbers, or raw credit cards in a JWT payload.
   * **Interviewer Cross-Question:** *"What happens if `UseAuthorization()` is placed BEFORE `UseAuthentication()` in `Program.cs`?"*
-  * **Senior Answer:** *"The request will be immediately rejected with HTTP 401 Unauthorized or bypass authorization entirely depending on endpoint defaults, because `UseAuthorization` executes before `HttpContext.User` has been hydrated by `UseAuthentication()`. ASP.NET Core middleware executes strictly sequentially: `UseRouting()` -> `UseAuthentication()` -> `UseAuthorization()` -> `UseEndpoints()`."*
+  * **Senior Answer:** *"Any endpoint protected by `[Authorize]` (or a fallback authorization policy) will immediately reject requests with HTTP 401 Unauthorized—even with a valid Bearer token—because `UseAuthorization` inspects an unhydrated, anonymous `HttpContext.User` before `UseAuthentication()` runs. Unauthenticated bypass occurs only on endpoints that require no authorization (such as `[AllowAnonymous]` or endpoints without a fallback policy). ASP.NET Core middleware executes sequentially: `UseRouting()` -> `UseAuthentication()` -> `UseAuthorization()` -> `MapControllers()`."*
 
 **📊 Quick comparison**
 
@@ -257,7 +265,7 @@ public IActionResult ApproveBonus() => Ok("Bonus Approved!");
 | **BOLA / IDOR (Broken Object-Level Authorization)** | Relying solely on client-supplied ID parameters without checking if requesting user owns the object. | Enforce database tenant / user ownership filter on every single lookup query. | `var order = await _db.Orders.FirstOrDefaultAsync(o => o.Id == id && o.TenantId == currentTenantId);` |
 | **Mass Assignment / Over-Posting** | Binding incoming HTTP JSON payload directly to database entity models (e.g. `User` entity with `IsAdmin`, `Balance`). | Use strict, purpose-built Request DTOs and manual/AutoMapper mapping. Never bind entities! | Define `public record UpdateProfileRequest(string DisplayName, string Bio);` and bind only DTO. |
 | **SQL Injection (SQLi)** | Concatenating untrusted user input directly into dynamic SQL query strings. | Use LINQ or `FromSqlInterpolated` which creates parameterized `DbParameter` instances. | Replace `FromSqlRaw($"... {input}")` with `FromSqlInterpolated($"SELECT * FROM Users WHERE Email = {input}")`. |
-| **Cross-Site Scripting (XSS)** | Echoing unsanitized user-supplied HTML/JS into client browser DOM. | Context-aware HTML encoding via `HtmlEncoder.Default` or server sanitization via `HtmlSanitizer`. | Use `HtmlEncoder.Default.Encode(input)` before rendering or store sanitized markdown. |
+| **Cross-Site Scripting (XSS)** | Echoing unsanitized user-supplied HTML/JS into client browser DOM. | HTML output encoding via `HtmlEncoder.Default` (plain text) or HTML sanitization via `HtmlSanitizer` (rich HTML). | Use `HtmlEncoder.Default.Encode(input)` before rendering or sanitize rich markup before storage. |
 | **Cross-Site Request Forgery (CSRF)** | Malicious third-party site tricks user's browser into executing state-changing requests using ambient cookies. | Anti-Forgery Tokens (`[ValidateAntiForgeryToken]`), `SameSite=Strict` cookies, or JWT headers. | Decorate MVC actions with `[ValidateAntiForgeryToken]` or configure `SameSite = SameSiteMode.Strict`. |
 
 #### 1. Minimal Safe Parameterized SQL Query in EF Core (C#)
@@ -273,10 +281,10 @@ public async Task<List<User>> SearchUsersSafeAsync(AppDbContext db, string searc
 }
 ```
 
-#### 2. Minimal XSS Sanitization with `HtmlEncoder` (C#)
+#### 2. Minimal HTML Output Encoding with `HtmlEncoder` (C#)
 ```csharp
-// SAFE: Encodes hazardous characters like <script> into &lt;script&gt;
-public string SanitizeUserComment(string rawInput)
+// SAFE: HTML-encodes characters like <script> into &lt;script&gt; (output encoding, not HTML sanitization)
+public string EncodeUserComment(string rawInput)
 {
     if (string.IsNullOrWhiteSpace(rawInput)) return string.Empty;
     return HtmlEncoder.Default.Encode(rawInput.Trim());
@@ -303,12 +311,16 @@ public async Task<Invoice?> GetInvoiceAsync(AppDbContext db, Guid invoiceId, Gui
 
 #### 5. Minimal Mass Assignment Defense with Request DTO (C#)
 ```csharp
-// SAFE: Request DTO only allows updating safe user-editable fields (cannot tamper IsAdmin)
+// SAFE: Request DTO limits editable fields, and userId is extracted from verified JWT claims (never from query/route!)
 public record UpdateUserRequest(string FullName, string PhoneNumber);
 
+[Authorize]
 [HttpPut("api/users/profile")]
-public async Task<IActionResult> UpdateProfile(UpdateUserRequest req, AppDbContext db, Guid userId)
+public async Task<IActionResult> UpdateProfile(UpdateUserRequest req, AppDbContext db)
 {
+    var claimValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (!Guid.TryParse(claimValue, out var userId)) return Unauthorized();
+
     var user = await db.Users.FindAsync(userId);
     if (user == null) return NotFound();
     
@@ -327,10 +339,10 @@ public async Task<IActionResult> UpdateProfile(UpdateUserRequest req, AppDbConte
 
 
 **⚡ One-line answer**
-**BOLA** is accessing another user's records by tampering IDs, prevented by verifying tenant ownership on every request.
+**BOLA** is accessing another user's or tenant's records by tampering with object IDs, prevented by verifying user and tenant ownership on every lookup.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**BOLA** occurs when an API endpoint accesses records using caller-supplied keys without validating whether the authenticated user owns that entity. We prevent BOLA by enforcing **Tenant isolation**—filtering database queries with global query filters or explicit user ID predicates matched against JWT claims. Meanwhile, mass assignment allows attackers to over-post sensitive entity fields like IsAdmin. We eliminate this vulnerability by binding incoming JSON payloads strictly to a dedicated **DTO** (Data Transfer Object) rather than exposing domain database models directly.
+**BOLA** occurs when an API endpoint accesses records using caller-supplied IDs without checking whether the authenticated user or tenant owns that entity—covering both cross-tenant leaks and same-tenant user-level snooping. We prevent BOLA by enforcing **Tenant isolation** and user ownership checks via EF Core global query filters or explicit claim predicates matched against the `ClaimsPrincipal`. Meanwhile, mass assignment lets attackers over-post sensitive properties like `IsAdmin`. We prevent that by binding JSON strictly to a dedicated **DTO** rather than domain entities.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **BOLA** — broken object-level authorization allowing unauthorized data access via IDs
@@ -363,7 +375,7 @@ public async Task<IActionResult> GetOrder(Guid id, AppDbContext db)
 ```
 
 **⚠️ Likely follow-up**  
-  * **The Trap:** Returning `HTTP 403 Forbidden` when an IDOR check fails. If an attacker queries `/api/orders/999` and gets 403 Forbidden, they have confirmed that Order #999 exists! Return `HTTP 404 Not Found` instead so attackers cannot enumerate valid database IDs.
+  * **The Trap:** Returning `HTTP 403 Forbidden` on a resource-by-ID lookup when an IDOR/BOLA ownership check fails. If an attacker queries `/api/orders/999` and gets `403 Forbidden`, they have confirmed that Order #999 exists! Return `HTTP 404 Not Found` on resource-by-ID ownership failures to prevent enumeration, and reserve `403 Forbidden` for action- or role-level policy denials where resource existence is not a secret.
   * **Interviewer Cross-Question:** *"How do you prevent a developer on your team from forgetting to add `&& o.TenantId == tenantId` in a new controller?"*
   * **Senior Answer:** *"We configure EF Core Global Query Filters in `OnModelCreating`: `modelBuilder.Entity<Order>().HasQueryFilter(o => o.TenantId == _currentTenantProvider.TenantId);`. This injects tenant filtering at the ORM query generation level across the entire application automatically, eliminating human error."*
 
@@ -386,7 +398,7 @@ public async Task<IActionResult> GetOrder(Guid id, AppDbContext db)
 **SQL injection** is code injection altering database queries, prevented by parameterized queries rather than string concatenation.
 
 **🗣️ Spoken answer (30–45 seconds)**
-**SQL injection** occurs when untrusted input concatenates directly into database commands, which happens if developers pass raw string interpolation into EF Core's FromSqlRaw. We eliminate SQL injection using a **Parameterized query**—a precompiled SQL execution plan treating inputs strictly as literal values. To mitigate **Cross-Site Scripting (XSS)**—injected client scripts executed in victim browsers—we enforce contextual HTML encoding and Content Security Policy headers. For state-changing cookie-based endpoints, we mandate SameSite cookie attributes and antiforgery tokens to block Cross-Site Request Forgery.
+**SQL injection** occurs when untrusted input concatenates directly into database commands, which happens if developers pass raw string interpolation into EF Core's `FromSqlRaw`. We eliminate SQL injection using a **Parameterized query**—a SQL query with typed parameter placeholders (`@p0`) separating SQL syntax from literal data values. To mitigate **Cross-Site Scripting (XSS)**—injected client scripts executed in victim browsers—we enforce contextual HTML output encoding and Content Security Policy headers. For state-changing cookie-based endpoints, we mandate `SameSite` cookie attributes and antiforgery tokens to block Cross-Site Request Forgery.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **SQL injection** — injecting SQL commands through unvalidated user input strings
@@ -444,7 +456,7 @@ var users = await db.Users
 | **Cross-Origin Web SPA (React/Angular on `http://localhost:4200` to API on port `5001`)** | **ASP.NET Core CORS Middleware (`UseCors`)** | **Pros:** Granular origin/method/header whitelisting; handles preflight `OPTIONS` requests.<br>**Cons:** Browser-only protection; incorrect middleware ordering causes silent failure. | Register named CORS policy in `AddCors()` and place `app.UseCors()` between `UseRouting()` and `UseAuthentication()`. |
 | **Local Developer Machine Secrets (Connection strings, API keys, developer tokens)** | **.NET Secret Manager (`dotnet user-secrets`)** | **Pros:** Stores secrets outside project folder tree in OS user profile; prevents accidental `git commit`.<br>**Cons:** Local dev only; not encrypted at rest on developer disk. | Run `dotnet user-secrets init` and `dotnet user-secrets set "Db:Password" "Secret123"`. |
 | **Containerized Deployments (Docker / Kubernetes Pods)** | **Environment Variables / K8s Secrets** | **Pros:** 12-Factor App compliant; native container runtime injection; overrides `appsettings.json`.<br>**Cons:** Visible to administrators with pod root inspection permissions. | Use double underscores (`Db__Password`) to map to nested JSON hierarchy. |
-| **Enterprise Cloud Production (Azure AKS / Azure App Service)** | **Azure Key Vault with `DefaultAzureCredential`** | **Pros:** Hardware Security Module (HSM) backed; zero passwords in code (Managed Identity); audit logs.<br>**Cons:** Latency on cold start; cloud network configuration required. | Add package `Azure.Identity` and call `builder.Configuration.AddAzureKeyVault(vaultUri, new DefaultAzureCredential())`. |
+| **Enterprise Cloud Production (Azure AKS / Azure App Service)** | **Azure Key Vault with `DefaultAzureCredential`** | **Pros:** Key Vault Premium / Managed HSM offer HSM-backed keys (Standard tier stores keys/secrets in software); passwordless auth via Managed Identity; audit logs.<br>**Cons:** Latency on cold start; cloud network configuration required. | Add package `Azure.Identity` and call `builder.Configuration.AddAzureKeyVault(vaultUri, new DefaultAzureCredential())`. |
 
 #### 1. Minimal Production CORS Setup in `Program.cs` (C#)
 ```csharp
@@ -506,7 +518,7 @@ dotnet user-secrets list
 **CORS** is an HTTP-header mechanism relaxing the Same-Origin Policy to permit cross-origin browser requests.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The browser enforces the **Same-Origin Policy**—a boundary preventing scripts from requesting endpoints across differing domains, protocols, or ports. For complex HTTP requests carrying custom headers or non-standard content types, the browser automatically dispatches a **Preflight OPTIONS** probe to ask the server for permission. The server responds with **Access-Control-Allow-Origin** specifying authorized domains. In ASP.NET Core, UseCors must be placed after UseRouting so the endpoint is known, but before UseAuthentication and UseAuthorization so preflight checks are never rejected prematurely.
+The browser enforces the **Same-Origin Policy**, which blocks client scripts from reading responses across differing origins (`scheme + host + port`). Note that simple requests are still sent; for non-simple requests carrying non-safelisted headers or JSON payloads, the browser automatically dispatches a **Preflight OPTIONS** probe to ask the server for permission. The server responds with **Access-Control-Allow-Origin** specifying authorized origins. In ASP.NET Core, `UseCors` must run after `UseRouting` so the endpoint is known, but before `UseAuthentication` and `UseAuthorization` so preflight probes are never rejected prematurely.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Same-Origin Policy** — browser control restricting interactions between differing web origins
@@ -559,10 +571,10 @@ app.MapControllers();    // 5. Executes endpoint logic
 
 
 **⚡ One-line answer**
-**Secret management** means isolating configuration credentials from source code using environment variables and external cloud vaults.
+**Secret management** is the practice of isolating configuration credentials from source code using environment variables and external cloud vaults.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Checking connection strings or API keys into source control risks permanent compromise through Git history. In local development, we use **User Secrets**—a developer tool storing credentials outside the project tree in the user profile directory. In containerized environments, credentials pass as environment variables. In enterprise production, we connect to **Azure Key Vault**—a managed cloud hardware security module storing encryption keys and certificates—using **Managed Identity**—a passwordless Azure Entra authentication mechanism—allowing our Web API to read secrets securely at startup without hardcoded credentials.
+Checking connection strings or API keys into source control risks permanent compromise through Git history. In local development, we use **User Secrets** to store credentials outside the project tree in the user profile directory. In containerized environments, credentials pass as environment variables. In enterprise production, we connect to **Azure Key Vault**—a centralized cloud secret and key store supporting Premium/Managed HSM-backed keys (while Standard tier stores keys and secrets in software)—using **Managed Identity**, so our Web API reads secrets securely at startup without hardcoded credentials.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **User Secrets** — developer storage keeping sensitive configuration outside project repositories
@@ -601,7 +613,7 @@ var dbPassword = builder.Configuration["Database:Password"];
 **⚠️ Likely follow-up**  
   * **The Trap:** Committing a secret into Git, realizing the mistake, and making a second commit that removes the secret from `appsettings.json`. The secret is still completely accessible in the repository Git commit history! Attackers run automated scrapers (like GitGuardian or TruffleHog) on commit histories. If a secret is committed, it **must be treated as compromised and rotated immediately**!
   * **Interviewer Cross-Question:** *"How does `DefaultAzureCredential` resolve identities when running locally on a developer laptop versus running inside an Azure Kubernetes Service (AKS) pod?"*
-  * **Senior Answer:** *"Under the hood, `DefaultAzureCredential` evaluates a chained resolution sequence: Locally on developer machines, it checks for active credentials from Visual Studio, VS Code, Azure CLI (`az login`), or PowerShell. In AKS production, it seamlessly transitions down the chain to use Workload Identity or Managed Identity via pod environment tokens. This guarantees zero configuration changes between local dev and cloud production."*
+  * **Senior Answer:** *"Under the hood, `DefaultAzureCredential` walks a deterministic credential chain: in deployed cloud environments it tries environment variables, **Workload Identity**, and **Managed Identity** FIRST—so it authenticates immediately inside AKS or App Service. When running locally on a developer laptop where those are absent, it falls back down the chain to Visual Studio, VS Code, Azure CLI (`az login`), or Azure PowerShell credentials, requiring zero code changes between local dev and production."*
 
 **📊 Quick comparison**
 
@@ -609,7 +621,7 @@ var dbPassword = builder.Configuration["Database:Password"];
 | :--- | :--- | :--- | :--- |
 | **Local Development** | .NET User Secrets | Kept off Git; stored in user OS profile. | Run `dotnet user-secrets set "Key" "Value"` |
 | **Docker / Local CI** | Environment Variables | Standard container config pattern. | In Docker: `-e "ConnectionStrings__Db=..."` |
-| **Enterprise Cloud** | Azure Key Vault / AWS Secrets Manager | Centralized HSM security, secret rotation, audit logging. | `builder.Configuration.AddAzureKeyVault(uri, new DefaultAzureCredential())` |
+| **Enterprise Cloud** | Azure Key Vault / AWS Secrets Manager | Centralized secret management, HSM-backed keys (Premium/Managed HSM), rotation, audit logging. | `builder.Configuration.AddAzureKeyVault(uri, new DefaultAzureCredential())` |
 
 ---
 
@@ -622,7 +634,7 @@ var dbPassword = builder.Configuration["Database:Password"];
 | Test Tier | Primary Framework / Tool | What It Tests | Execution Speed | What Must Be Done (Action Steps & Snippet) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Unit Testing (70% of Suite)** | **xUnit + NSubstitute / Moq** | Isolated domain algorithms, business calculations, validators. | < 2 milliseconds per test | Mock external interfaces (`IRepository`), invoke pure method, and verify invariants. |
-| **Integration Testing (20% of Suite)** | **`WebApplicationFactory<Program>` + Testcontainers** | End-to-end HTTP pipeline, middleware, routing, serialization, real SQL queries & migrations. | 100ms – 1.5 seconds per test | Boot in-memory Kestrel, execute real HTTP requests, verify real SQL state in ephemeral Docker container. |
+| **Integration Testing (20% of Suite)** | **`WebApplicationFactory<Program>` + Testcontainers** | End-to-end HTTP pipeline, middleware, routing, serialization, real SQL queries & migrations. | 100ms – 1.5 seconds per test | Boot in-memory `TestServer` (direct HTTP handler pipeline, no sockets), execute HTTP requests, verify SQL state in an ephemeral Docker container. |
 | **End-to-End Testing (10% of Suite)** | **Playwright / Cypress** | Browser rendering, user workflows, multi-service contract integration. | 3 – 10 seconds per test | Run headless browser against deployed staging cluster. |
 | **Architecture Testing** | **NetArchTest / ArchUnitNET** | Solution layer dependencies (e.g. Domain must NEVER depend on Infrastructure). | < 50 milliseconds | Write automated test: `Types.InCurrentDomain().That().ResideInNamespace("Domain").ShouldNot().HaveDependencyOn("Infrastructure")`. |
 
@@ -707,7 +719,7 @@ public class CustomerIntegrationTests : IClassFixture<WebApplicationFactory<Prog
 **⚠️ Likely follow-up**  
   * **The Trap:** Using EF Core's `UseInMemoryDatabase` for integration testing. Queries containing unsupported LINQ-to-SQL translations pass cleanly in memory, but throw runtime SQL syntax exceptions when deployed to SQL Server. Always use Testcontainers with the genuine production database engine!
   * **Interviewer Cross-Question:** *"When multiple integration tests run in parallel against a shared Testcontainer database, how do you prevent tests from corrupting each other's state?"*
-  * **Senior Answer:** *"We solve test concurrency and state bleed using two mechanisms: First, we group database-dependent tests into a shared xUnit `[Collection("DatabaseCollection")]`, guaranteeing sequential execution within that collection. Second, we execute a Respawn checkpoint reset (`await _respawner.ResetAsync(_connection)`) in `DisposeAsync` between tests, cleanly truncating modified tables in under 15 milliseconds without dropping the schema or migrations."*
+  * **Senior Answer:** *"We solve test concurrency and state bleed using two mechanisms: First, we group database-dependent tests into a shared xUnit `[Collection("DatabaseCollection")]`, guaranteeing sequential execution within that collection. Second, we initialize Respawn once per fixture and call `await _respawner.ResetAsync(_connection)` between tests, cleanly deleting rows in reverse foreign-key order in ~15 milliseconds without dropping the schema or migrations."*
 
 **📊 Quick comparison**
 
@@ -715,7 +727,7 @@ public class CustomerIntegrationTests : IClassFixture<WebApplicationFactory<Prog
 | :--- | :--- | :--- | :--- |
 | **Pure Algorithmic Logic** | xUnit + NSubstitute | Runs in < 1ms; immediate developer feedback loop. | `var mock = Substitute.For<IService>();` |
 | **Pipeline & SQL Queries** | `WebApplicationFactory` + Testcontainers | Catches routing, model binding, and real SQL syntax errors. | Boot container via `new PostgreSqlBuilder().Build()` |
-| **Fast DB Clean Between Tests** | Jimmy Bogard's Respawn | Resets state in 15ms vs 3000ms for dropping & recreating database. | Call `await _respawner.ResetAsync(conn);` |
+| **Fast DB Clean Between Tests** | Jimmy Bogard's Respawn | FK-ordered `DELETE`s in ~15ms vs 3000ms to drop & recreate DB. | Call `await _respawner.ResetAsync(conn);` |
 
 ---
 
@@ -813,7 +825,7 @@ ENTRYPOINT ["dotnet", "MyApi.dll"]
 **⚠️ Likely follow-up**  
   * **The Trap:** Writing `COPY . .` *before* `RUN dotnet restore`. If you copy all code files first, every single semicolon edit or code comment change invalidates the Docker cache layer, forcing Docker to re-download all NuGet packages on every CI build!
   * **Interviewer Cross-Question:** *"Why did your container fail with 'System.Net.Sockets.SocketException: Permission denied' when you switched to a non-root user?"*
-  * **Senior Answer:** *"In Linux, binding to ports below 1024 (such as standard HTTP port 80) requires root privileges. Because non-root user `app` has UID 1654, it is denied permission to open port 80. In .NET 8, Microsoft resolved this by changing the default container listening port to 8080 via `ENV ASPNETCORE_URLS=http://+:8080`."*
+  * **Senior Answer:** *"In Linux, binding to ports below 1024 (such as standard HTTP port 80) requires root privileges. Because non-root user `app` has UID 1654, it is denied permission to open port 80. In .NET 8, Microsoft changed the default container listening port to 8080 via `ASPNETCORE_HTTP_PORTS=8080` (or `ASPNETCORE_URLS=http://+:8080`), so the unprivileged `app` user binds cleanly."*
 
 **📊 Quick comparison**
 
@@ -874,12 +886,18 @@ stages:
   jobs:
   - job: Analyze
     steps:
+    - task: UseDotNet@2
+      inputs:
+        version: '8.0.x'
     - task: SonarQubePrepare@5
       inputs:
         SonarQube: 'SonarQubeServiceConnection'
         scannerMode: 'MSBuild'
         projectKey: 'OrderService_Api'
-    - script: dotnet build
+    - script: dotnet restore
+      displayName: 'Restore NuGet Packages'
+    - script: dotnet build --configuration $(buildConfiguration) --no-restore
+      displayName: 'Build for SonarQube Analysis'
     - task: SonarQubeAnalyze@5
     - task: SonarQubePublish@5
       inputs:
@@ -935,7 +953,7 @@ jobs:
 
 
 **⚡ One-line answer**
-**CI/CD pipeline** means automated build, test, and deployment workflows validating code quality gates before release.
+**CI/CD pipeline** is an automated build, test, and deployment workflow validating code quality gates before release.
 
 **🗣️ Spoken answer (30–45 seconds)**
 A modern **CI/CD pipeline** automates the progression from source commit to production deployment. On every pull request, the continuous integration stage restores packages, executes dotnet build, and runs automated tests with code coverage reporting. The build integrates a **SonarQube quality gate**—an automated compliance checkpoint enforcing thresholds for code smells, vulnerabilities, and test coverage—halting the pipeline if standards fail. Once merged, continuous deployment provisions infrastructure via Bicep and pushes Docker images to an Azure Container Registry for zero-downtime rolling **Deployment stages** across staging and production.
@@ -997,7 +1015,7 @@ A modern **CI/CD pipeline** automates the progression from source commit to prod
 | **NodePort Service** | Exposes static port (30000–32767) on each physical cluster node's IP. | Internal dev/debugging or legacy network topologies. | Set `spec: { type: NodePort }`. |
 | **LoadBalancer Service** | Automatically provisions cloud provider load balancer (e.g. Azure ALB / AWS NLB) with public IP. | Direct ingress without dedicated ingress controller (costly if overused). | Set `spec: { type: LoadBalancer }`. |
 | **Ingress** | Application-layer (L7) HTTP/HTTPS reverse proxy routing path-based traffic to Services. | Single external public IP routing to 50+ internal microservice Services with SSL termination. | Define `kind: Ingress` with routing rules (`/orders` -> `order-svc`). |
-| **ConfigMap vs Secret** | ConfigMap stores non-sensitive plaintext keys; Secret stores Base64/encrypted keys. | ConfigMap for log levels and endpoints; Secret for DB connection strings and tokens. | Mount as environment variables or volume mounts in pod spec. |
+| **ConfigMap vs Secret** | ConfigMap stores non-sensitive plaintext keys; Secret is **Base64-encoded only (not encrypted in etcd by default)** unless KMS/`EncryptionConfiguration` is enabled. | ConfigMap for log levels and endpoints; Secret for DB connection strings and tokens (with etcd encryption or External Secrets). | Mount as environment variables or volume mounts in pod spec. |
 
 #### 1. Minimal Production Kubernetes Manifest (Deployment + Service + Ingress)
 ```yaml
@@ -1079,7 +1097,7 @@ app.MapHealthChecks("/healthz/ready", new() { Predicate = c => c.Tags.Contains("
 **Kubernetes Deployment** is a declarative controller managing replicated Pods, rollouts, and self-healing across cluster worker nodes.
 
 **🗣️ Spoken answer (30–45 seconds)**
-In Kubernetes, a **Pod** is the smallest deployable compute unit wrapping one or more containers. We manage pods declaratively using a **Kubernetes Deployment**—a higher-level controller orchestrating self-healing, scaling, and rolling updates. Internal networking relies on Services like ClusterIP, while an **Ingress controller** acts as the layer-seven reverse proxy routing external HTTP traffic into the cluster. Application configuration is decoupled using ConfigMaps for plain settings and Secrets for base64 credentials, while liveness and readiness probes monitor process health and network traffic eligibility.
+In Kubernetes, a **Pod** is the smallest deployable compute unit wrapping one or more containers. We manage pods declaratively using a **Kubernetes Deployment**—a higher-level controller orchestrating self-healing, scaling, and rolling updates. Internal networking relies on Services like ClusterIP, while an **Ingress controller** acts as the layer-seven reverse proxy routing external HTTP traffic into the cluster. Application configuration is decoupled using ConfigMaps for plain settings and Secrets (which are Base64-encoded only unless etcd encryption or KMS is configured) for credentials, while liveness and readiness probes monitor process health and traffic eligibility.
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Pod** — smallest deployable execution unit containing one or more containers
@@ -1118,9 +1136,9 @@ readinessProbe:
 ```
 
 **⚠️ Likely follow-up**  
-  * **The Trap:** Checking SQL Server or Redis connectivity inside a **Liveness Probe**. If SQL Server experiences a 10-second CPU spike or failover, every single API pod times out on its liveness probe. Kubernetes immediately kills and restarts all 50 pods at once! When the 50 pods reboot, they all storm SQL Server with new connection attempts simultaneously, permanently crippling the database! External dependencies belong strictly in the **Readiness Probe**.
+  * **The Trap:** Checking SQL Server or Redis connectivity inside a **Liveness Probe**. If SQL Server experiences a 10-second CPU spike or failover, every API pod times out on its liveness probe. Kubelet immediately kills and restarts all 50 API containers at once! When those 50 containers restart, they all storm SQL Server with new connection attempts simultaneously, permanently crippling the database! External dependencies belong strictly in the **Readiness Probe**.
   * **Interviewer Cross-Question:** *"What is the difference between ClusterIP, NodePort, and LoadBalancer Services?"*
-  * **Senior Answer:** *"A `ClusterIP` assigns an internal virtual IP accessible only within the Kubernetes cluster—used for private backend APIs. A `NodePort` exposes a static high port (30000–32767) on every node's external IP—used for internal debugging. A `LoadBalancer` integrates directly with cloud providers (like Azure ALB) to provision a dedicated public IP—used when you need a direct cloud entrance, though standard practice is putting an Ingress Controller behind a single LoadBalancer to route to multiple ClusterIP services."*
+  * **Senior Answer:** *"A `ClusterIP` assigns an internal virtual IP accessible only within the Kubernetes cluster—used for private backend APIs. A `NodePort` exposes a static high port (30000–32767) on every node's IP interfaces (internal, and external if assigned)—used for debugging or bare-metal/on-prem routing. A `LoadBalancer` integrates directly with cloud providers (like Azure ALB) to provision a dedicated public IP—used when you need a direct cloud entrance, though standard practice is putting an Ingress Controller behind a single LoadBalancer to route to multiple ClusterIP services."*
 
 **📊 Quick comparison**
 
@@ -1172,7 +1190,7 @@ sequenceDiagram
    * Legacy **Implicit Flow** returned access tokens directly in the URL hash fragment (`#access_token=...`), leaking tokens into browser history, proxies, and referer headers. Deprecated in OAuth 2.1!
    * Plain **Authorization Code Flow** without PKCE required a hardcoded `client_secret`. In an Angular SPA, any user can inspect `main.js` and extract the secret.
 2. **Cryptographic Proof of Possession:**
-   * Step 1: Angular client generates 128 bytes of secure randomness (`code_verifier`).
+   * Step 1: The Angular client generates **32 bytes** of cryptographically secure randomness and Base64URL-encodes it into a 43-character `code_verifier` (within RFC 7636's 43–128 character limit). Think of this as a temporary, one-time secret created solely inside the user's browser tab.
    * Step 2: Client computes `code_challenge = Base64Url(SHA256(code_verifier))` and sends it to `/authorize`.
    * Step 3: IDP records `code_challenge` alongside the issued authorization code.
    * Step 4: When exchanging the code at `/token`, the client sends the raw `code_verifier`. The IDP hashes it; if it matches, it proves the party requesting the token is the exact same party that initiated the flow.
@@ -1207,12 +1225,12 @@ export const authCodeFlowConfig: AuthConfig = {
 ### 2. Symmetric (HS256) vs. Asymmetric (RS256) Signing & JWKS Key Rotation
 
 #### ⚡ 30-Second Senior Pitch
-> "Symmetric signing (HS256) uses a single shared secret for both signing and verification, creating catastrophic key-exposure blast radiuses in distributed microservices. Asymmetric signing (RS256) uses a private RSA key to sign tokens at the IDP and a public key to verify them across downstream microservices. Downstream APIs dynamically fetch and cache public keys via the **JWKS endpoint** (`/.well-known/jwks.json`), enabling zero-downtime key rotation."
+> "Symmetric signing (HS256) uses a single shared secret for both signing and verification, creating catastrophic key-exposure blast radiuses in distributed microservices. Asymmetric signing (RS256) uses a private RSA key to sign tokens at the IDP and a public key to verify them across downstream microservices. Downstream APIs dynamically discover the **`jwks_uri`** via **`/.well-known/openid-configuration`** and cache the public keys, enabling zero-downtime key rotation."
 
 #### 🎯 Must-Know Technical Terms & Buzzwords
 * **HS256 (HMAC-SHA256):** Symmetric cryptographic signing algorithm requiring every verifying service to store the master signing secret.
 * **RS256 (RSA Signature with SHA-256):** Asymmetric signing algorithm where only the IDP holds the private key, while public keys are distributed openly.
-* **JWKS (JSON Web Key Set / RFC 7517):** Standard JSON document hosted at `/.well-known/jwks.json` exposing public keys, modulus (`n`), exponent (`e`), and Key IDs (`kid`).
+* **JWKS (JSON Web Key Set / RFC 7517):** Standard JSON document—discovered via `jwks_uri` inside `/.well-known/openid-configuration`—exposing public keys, Key IDs (`kid`), and algorithm-specific parameters (such as modulus `n` and exponent `e` for RSA, or `x` and `y` for EC keys).
 * **Key Rotation Window:** The operational transition period during which the IDP signs tokens using a new key pair while retaining old public keys in the JWKS document to validate unexpired tokens in flight.
 * **Blast Radius Containment:** Limiting the potential impact of a compromised credential; in RS256, compromising a resource server leaks only public keys, not token-forging capabilities.
 
@@ -1222,7 +1240,7 @@ flowchart TD
         PRIV["Private RSA Key (K-2026-Q2)<br>Kept in HSM / Vault"]
         PUB_OLD["Public Key (K-2026-Q1)"]
         PUB_NEW["Public Key (K-2026-Q2)"]
-        JWKS["JWKS Endpoint (/.well-known/jwks.json)<br>[K-2026-Q1, K-2026-Q2]"]
+        JWKS["JWKS Endpoint (via jwks_uri)<br>[K-2026-Q1, K-2026-Q2]"]
         PRIV -->|"Signs JWT (kid: K-2026-Q2)"| TOKEN["Minted JWT Token"]
     end
 
@@ -1239,9 +1257,9 @@ flowchart TD
 #### 📌 Deep Technical Mechanics & Architecture
 1. **The JWKS Key Resolution Flow:**
    * Incoming JWT contains JOSE header: `{"alg":"RS256", "kid":"key-2026-v2"}`.
-   * ASP.NET Core's `JwtBearerHandler` consults its internal `ConfigurationManager<OpenIdConnectConfiguration>`.
+   * ASP.NET Core's `JwtBearerHandler` consults its internal `ConfigurationManager<OpenIdConnectConfiguration>` (loaded from `/.well-known/openid-configuration` → `jwks_uri`).
    * It looks up `key-2026-v2` in its local in-memory JWKS cache.
-   * If not found (e.g., IDP just initiated rotation), it bypasses cache to refresh `/.well-known/jwks.json`, downloads the new public key, and verifies the token without application restarts.
+   * If not found (e.g., IDP just initiated rotation), it bypasses cache to refresh the `jwks_uri` endpoint, downloads the new public key, and verifies the token without application restarts.
 2. **Zero-Downtime Key Rotation Protocol:**
    * **T-0:** Generate new Key Pair ($K_2$). Publish $K_2$ Public Key to JWKS alongside $K_1$.
    * **T+1 hr:** Begin signing new tokens with $K_2$ Private Key. Existing $K_1$ tokens remain valid.
@@ -1268,16 +1286,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 ---
 
-### 3. Stateless JWT Revocation & Token Family Rotation (RFC 6819)
+### 3. Stateless JWT Revocation & Token Family Rotation (RFC 9700 / OAuth 2.1)
 
 #### ⚡ 30-Second Senior Pitch
-> "Stateless JWTs cannot be revoked natively without breaking their stateless architecture. In production, we deploy a **hybrid revocation pattern**: access tokens remain ultra-short-lived (5–10 minutes) verified entirely mathematically, while instant revocation (logout, security freeze) writes the token's unique `jti` to a distributed **Redis Blocklist with matching TTL**. Refresh tokens utilize **Token Family Rotation (RFC 6819)**, where reuse of an already-exchanged token immediately triggers invalidation of the entire token family."
+> "Stateless JWTs cannot be revoked natively without breaking their stateless architecture. In production, we deploy a **hybrid revocation pattern**: access tokens remain ultra-short-lived (5–10 minutes) verified mathematically, while instant revocation (logout, security freeze) writes the token's unique `jti` (or a user-level `revoked_before` timestamp) to a distributed **Redis Blocklist with matching TTL**. Refresh tokens utilize **Refresh Token Rotation (RFC 9700 / OAuth 2.1)**, where reuse of an already-consumed (rotated) token immediately triggers invalidation of the entire **token family**."
 
 #### 🎯 Must-Know Technical Terms & Buzzwords
 * **JWT ID (`jti` claim):** A unique GUID assigned to each minted token enabling discrete tracking and blocklisting.
 * **Redis Blocklist with TTL:** In-memory distributed cache storing revoked token identifiers where key TTL equals the token's remaining lifespan, ensuring zero cache bloat.
-* **Refresh Token Rotation (RFC 6819):** Security practice where every refresh token exchange issues a *new* refresh token while invalidating the old one.
-* **Token Family / Reuse Detection:** Cryptographic tracking grouping refresh tokens into a family lineage; if an expired or consumed token is submitted again, the IDP detects a replay attack and revokes all active tokens for that user.
+* **Refresh Token Rotation (RFC 9700 / OAuth 2.1):** Security practice where every refresh token exchange issues a *new* refresh token while marking the previous one consumed.
+* **Token Family / Reuse Detection:** Cryptographic tracking grouping refresh tokens into a family lineage; if a previously **consumed** (rotated) token is submitted again, the IDP detects a replay attack and revokes the entire **token family**.
 
 ```mermaid
 sequenceDiagram
@@ -1358,14 +1376,14 @@ public sealed class RefreshTokenService
 ### 4. High-Speed Database Resets with Respawn for Integration Tests
 
 #### ⚡ 30-Second Senior Pitch
-> "Integration test flakiness in xUnit stems from database state leaks between test runs and race conditions during parallel execution. Instead of dropping and recreating databases between tests—which takes 2–4 seconds per test—we isolate database state using **Respawn**, an intelligent library that truncates modified tables in **under 15 milliseconds** using checkpoint snapshots."
+> "Integration test flakiness in xUnit stems from database state leaks between test runs and race conditions during parallel execution. Instead of dropping and recreating databases between tests—which takes 2–4 seconds per test—we isolate database state using **Respawn**, a lightweight reset library that inspects the foreign-key dependency graph once and clears tables via **FK-ordered `DELETE` statements** in roughly **15 milliseconds** without dropping schemas."
 
 ```mermaid
 flowchart LR
     subgraph Test Lifecycle (xUnit + Respawn)
-        T1["Test A: Inserts Order 101"] --> RES1["Respawn.ResetAsync() (15ms TRUNCATE)"]
+        T1["Test A: Inserts Order 101"] --> RES1["Respawn.ResetAsync() (FK-ordered DELETE ~15ms)"]
         RES1 --> T2["Test B: Starts with Clean Database!"]
-        T2 --> RES2["Respawn.ResetAsync() (15ms TRUNCATE)"]
+        T2 --> RES2["Respawn.ResetAsync() (FK-ordered DELETE ~15ms)"]
         RES2 --> T3["Test C: Clean Database!"]
     end
 ```
@@ -1396,7 +1414,7 @@ public abstract class BaseIntegrationTest : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        // Sub-15ms clean truncation after EVERY test!
+        // Fast FK-ordered DELETE cleanup after EVERY test!
         await _respawner.ResetAsync(_connection);
         await _connection.CloseAsync();
     }
@@ -1430,8 +1448,8 @@ flowchart TD
    * API has 50 pods. SQL Server CPU hits 100% due to an unindexed query.
    * If Liveness Probe executes `SELECT 1 FROM DB`:
      * All 50 pods time out on the probe.
-     * Kubelet kills all 50 pods and initiates container reboots.
-     * During reboot, all 50 pods reconnect to SQL Server simultaneously, overwhelming connection pools and locking SQL Server forever!
+     * Kubelet kills all 50 API containers and initiates restarts inside their Pods.
+     * During startup, all 50 containers reconnect to SQL Server simultaneously, overwhelming connection pools and locking SQL Server forever!
 2. **Correct Separation of Concerns:**
    * **Liveness Probe (`/healthz/live`):** Checks *only* internal application state (memory allocation limits, deadlocked threads). Never touches external network dependencies.
    * **Readiness Probe (`/healthz/ready`):** Checks external dependencies (SQL Server, Redis, Kafka). If they lag, the pod stops taking traffic, protecting itself without rebooting.
@@ -1504,7 +1522,7 @@ When reviewing pull requests as a Senior Engineer or Tech Lead, focus on high-im
 
 #### 1. Concurrency & Threading Red Flags
 * **Sync-over-Async (`.Result`, `.GetAwaiter().GetResult()`):** Flag immediately! Blocking asynchronous tasks in ASP.NET Core starves the ThreadPool, leading to thread injection delays and total API gridlock under load.
-* **Unobserved Background Tasks (`_ = Task.Run(...)`):** If an unobserved task throws an unhandled exception, it escapes ASP.NET Core exception middleware and may crash the process. Always attach error handling or pass through a hosted `BackgroundService` with `Channel<T>`.
+* **Unobserved Background Tasks (`_ = Task.Run(...)`):** While unobserved `Task` exceptions do not crash the process by default since .NET 4.5 (unlike `async void`, which can still tear down the process), they are silently swallowed and escape ASP.NET Core exception middleware—hiding failures and data loss. Always attach error handling or pass background work through a hosted `BackgroundService` with `Channel<T>`.
 
 #### 2. Database & ORM Performance Traps
 * **N+1 Query Detection:** Watch for navigational property traversals inside loops (`foreach (var order in orders) { total += order.Customer.Discount; }`). Enforce explicit projections (`.Select()`) or eager loading (`.Include()`).

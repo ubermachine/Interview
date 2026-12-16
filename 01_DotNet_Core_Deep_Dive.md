@@ -88,9 +88,9 @@
 ## Q1: SOLID Principles with Real-Time Project Examples
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro, Accenture, Capgemini, Deloitte, EY, Nagarro, EPAM.*
 **⚡ One-line answer**
-**SOLID principles** is five architectural design guidelines keeping object-oriented code maintainable, testable, and resilient to business changes.
+**SOLID principles** are five architectural design guidelines keeping object-oriented code maintainable, testable, and resilient to business changes.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "I apply **SOLID principles**—rules keeping code maintainable and extensible. **Single Responsibility** means a class has one reason to change, so my OrderService orchestrates workflows without touching persistence or email formatting. **Open/Closed** means open for extension but closed for modification, where I register new payment providers via strategy interfaces without editing checkout code. **Dependency Inversion** means depending on abstractions rather than concrete classes, so controllers inject IPaymentGateway via container registration. These patterns isolate changes, ensuring zero regression bugs."
+  > "I apply **SOLID principles** to keep backend code maintainable and extensible. **Single Responsibility** means a class has one reason to change, so my OrderService orchestrates workflows without handling persistence or email formatting. **Open/Closed** means open for extension but closed for modification, letting us register new payment providers via strategy interfaces without editing checkout logic. **Dependency Inversion** means depending on abstractions rather than concrete classes, so controllers inject IPaymentGateway through DI. Together, these patterns isolate changes and prevent regression bugs."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Single Responsibility** — a class has only one reason to change
@@ -227,7 +227,7 @@ string result = sb.ToString();
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "Is `StringBuilder` ALWAYS faster than string concatenation? What if you only concatenate 3 strings?"  
-  * *Senior Answer:* "No! For 3 or 4 strings (e.g., `string s = a + b + c;`), the C# compiler internally translates it to `string.Concat(a, b, c)`, which calculates the exact final buffer length upfront and allocates the exact heap memory once. `StringBuilder` has class instantiation overhead and internal array buffer management overhead; it should only be used inside loops or when concatenating dynamic, unknown counts of text ($\ge 7-10$ iterations)."
+  * *Senior Answer:* "No! For 3 or 4 strings (e.g., `string s = a + b + c;`), the C# compiler translates it to `string.Concat(a, b, c)`, which calculates the exact final length upfront and allocates once (while interpolated strings `$""` use `DefaultInterpolatedStringHandler`). `StringBuilder` has class instantiation and buffer management overhead, so reserve it for loops or building dynamic text across roughly 7–10 or more appends."
 
 **📊 Quick comparison**
 | Scenario | What to Use | Why | What Must Be Done in Code |
@@ -241,16 +241,16 @@ string result = sb.ToString();
 ## Q4: ref vs out vs in vs params
 *Commonly asked at: Accenture, Capgemini, Infosys, Cognizant, Persistent, HCL.*
 **⚡ One-line answer**
-**Pass-by-reference** means passing a variable's memory address so the callee accesses caller storage directly.
+**Pass-by-reference** means passing a variable's memory address so the called method accesses caller storage directly.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "C# parameter modifiers control memory mechanics. **Pass-by-reference** means passing a managed memory pointer instead of copying values onto the stack. I use **out** for methods returning extra values, enforcing **definite assignment**—a compiler guarantee that the method assigns the variable before returning. For performance-critical code, I pass structs with **in** to achieve **zero-copy**—passing a pointer to avoid copying sixty-four bytes while guaranteeing read-only protection. Meanwhile, **ref** enables bidirectional read-write mutation of the caller's variable."
+  > "C# parameter modifiers control how arguments cross method boundaries. **Pass-by-reference** passes a managed pointer instead of copying values. I use **out** for methods returning extra values, enforcing **definite assignment** so the called method must assign the variable before exiting. For high-throughput paths, I pass a `readonly struct` with **in** to achieve **zero-copy** read-only access—note that passing a non-readonly struct with `in` can trigger silent defensive copies. Meanwhile, **ref** enables bidirectional read-write mutation of the caller's variable."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Pass-by-reference** — passing variable memory address rather than copying value
 - ⭐ **Definite assignment** — compiler rule requiring variables assigned before return
-- ⭐ **Zero-copy** — passing large structs without stack memory copying
+- ⭐ **Zero-copy** — passing readonly structs by reference without defensive copies
 - **ref** — bidirectional read-write parameter passing by reference
-- **out** — output-only parameter requiring callee initialization before exit
+- **out** — output-only parameter requiring called method initialization before exit
 - **in** — read-only reference parameter preventing caller data mutation
 
 **🧠 Memory hook**  
@@ -263,17 +263,18 @@ string result = sb.ToString();
 ```csharp
 public class ParameterDemo
 {
-    // 1. ref: Caller MUST initialize. Callee can read and write.
+    // 1. ref: Caller MUST initialize. Called method can read and write.
     public void UpdateScore(ref int score) => score += 10;
 
-    // 2. out: Caller does not need to initialize. Callee MUST assign before exit.
+    // 2. out: Caller does not need to initialize. Called method MUST assign before exit.
     public bool TryParseToken(string input, out int id)
     {
         id = 42; // Mandatory assignment!
         return true;
     }
 
-    // 3. in: Passed by reference for performance, but CALLEE CANNOT MODIFY!
+    // 3. in: Passed by reference for performance, but CALLED METHOD CANNOT MODIFY!
+    // Pair with a `readonly struct` to prevent silent defensive copies.
     public decimal CalculateTax(in decimal totalAmount)
     {
         // totalAmount = 50; // COMPILER ERROR: Cannot assign to variable 'in decimal'
@@ -295,8 +296,8 @@ public class ParameterDemo
 | *(default)* | Yes | No | Modifies copy only (for value types). | Normal parameter passing. |
 | **`ref`** | **Yes** | No | Yes (modifies original variable). | Bidirectional state updating in-place. |
 | **`out`** | No | **Yes (Mandatory)** | Yes (modifies original variable). | `Try*` pattern methods (`int.TryParse`). |
-| **`in`** | **Yes** | No | **No (Read-Only reference)**. | Zero-copy performance for large structs ($\ge 16$ bytes). |
-| **`params`**| Yes (or empty) | No | Modifies array elements only. | Convenience APIs (`string.Format`, `logger.Log`). |
+| **`in`** | **Yes** | No | **No (Read-Only reference)**. | Zero-copy performance for large `readonly struct` (16+ bytes). |
+| **`params`**| No (comma-separated args or empty) | No | Modifies array elements only. | Convenience APIs (`string.Format`, `logger.Log`). |
 
 ---
 
@@ -392,7 +393,7 @@ public abstract class BaseRepository<T> where T : class
 
     public virtual async Task SaveAuditLogAsync(string action) // Concrete shared logic
     {
-        await _context.Database.ExecuteSqlRawAsync($"INSERT INTO AuditLogs VALUES ('{action}')");
+        await _context.Database.ExecuteSqlAsync($"INSERT INTO AuditLogs VALUES ({action})");
     }
 }
 ```
@@ -419,13 +420,13 @@ public abstract class BaseRepository<T> where T : class
 ## Q7: Boxing and Unboxing Mechanics & Performance
 *Commonly asked at: Frequently asked in Indian technical screening rounds (TCS, Infosys, Cognizant, Wipro).*
 **⚡ One-line answer**
-**Boxing** is wrapping a stack-allocated value type inside a managed heap object.
+**Boxing** is wrapping a value type inside a managed heap object with a 16-byte header on 64-bit runtimes (8-byte on 32-bit).
 **🗣️ Spoken answer (30–45 seconds)**
-  > "**Boxing** means converting a value type into an object, allocating memory on the managed heap. Every boxed instance adds an **object header**—a sixteen-byte prefix storing the SyncBlock and MethodTable pointer. This creates unnecessary garbage collection churn when primitive values are stored in non-generic collections. To prevent this, I enforce **generics**—strongly-typed collections like List of T that operate directly on value types without heap allocations. **Unboxing** then copies the value back to the stack after verifying exact type identity."
+  > "**Boxing** converts a value type—whether on the stack or stored inline in a field—into an object on the managed heap. Every boxed instance adds a 16-byte **object header** on 64-bit runtimes (8 bytes on 32-bit) storing the SyncBlock and MethodTable pointer. This creates unnecessary GC churn when primitive values enter non-generic collections or `object` parameters. To prevent this, I use **generics** like `List<T>` that operate directly on value types without heap allocations. **Unboxing** verifies exact type identity and copies the value back out."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Boxing** — allocating a heap object wrapping a value type
-- ⭐ **Object header** — sixteen-byte heap overhead containing syncblock and methodtable
+- ⭐ **Object header** — 16-byte heap overhead on 64-bit (8-byte on 32-bit) containing SyncBlock and MethodTable
 - ⭐ **Generics** — strongly typed structures eliminating boxing allocations completely
 - **Unboxing** — extracting the value type from the heap instance
 - **GC pressure** — high memory allocation triggering frequent garbage collections
@@ -444,8 +445,8 @@ object boxedVal = val;
 // 📤 UNBOXING: Explicit cast. CLR verifies MethodTable type, then copies bits back to stack
 int unboxedVal = (int)boxedVal; 
 
-// ❌ CLASSIC JUNIOR BOXING TRAP: String.Format with value types
-// In .NET Framework / unoptimized code, primitives were boxed to object!
+// ❌ CLASSIC BOXING TRAP: string.Format(string, object, object) still boxes value types in .NET 8/9!
+// Prefer interpolated strings ($"...") which lower to DefaultInterpolatedStringHandler without boxing.
 string log = string.Format("Item ID: {0}, Quantity: {1}", val, 100); 
 
 // ✅ SENIOR PATTERN: Modern string interpolation and Generics prevent boxing
@@ -460,9 +461,9 @@ numbers.Add(42);
 **📊 Quick comparison**
 | Operation | Direction | Memory Location | Performance Impact | What Must Be Done in Code |
 | :--- | :--- | :--- | :--- | :--- |
-| **Boxing** | Value Type → Reference Type | Stack → Heap | **High** (Allocates 16-byte header + GC pressure) | Replace `ArrayList` / `Hashtable` with `List<T>` / `Dictionary<K,V>`. |
-| **Unboxing** | Reference Type → Value Type | Heap → Stack | Low (Type check + bitwise memory copy) | Cast only to the exact identical value type. |
-| **Generics** | Strongly-Typed `<T>` | Pure Stack / Inline | **Zero Boxing** | Use `List<T>`, `Span<T>`, and `IEquatable<T>`. |
+| **Boxing** | Value Type → Reference Type | Stack/Inline → Heap | **High** (24+ bytes minimum on 64-bit + GC pressure) | Replace `ArrayList` / `Hashtable` with `List<T>` / `Dictionary<K,V>`. |
+| **Unboxing** | Reference Type → Value Type | Heap → Stack/Inline | Low (Type check + bitwise memory copy) | Cast only to the exact identical value type. |
+| **Generics** | Strongly-Typed `<T>` | Stack / Inline | **Zero Boxing** | Use `List<T>`, `Span<T>`, and `IEquatable<T>`. |
 
 ---
 
@@ -538,9 +539,9 @@ s2.Execute(); // Prints: "Base Executing" (Compile-time reference wins! Shadow m
 - **static readonly** — runtime constant initialized once per application domain
 
 **🧠 Memory hook**  
-  * **`const` (Permanent Tattoo):** Inked before birth; embedded permanently into the skin; cannot change without cutting the skin.
-  * **`readonly` (Passport Number):** Assigned on the day you are born/registered (constructor); never changes for your entire lifetime.
-  * **`static readonly` (Office Wi-Fi Password):** Configured on the router when the office opened; identical for all 500 employees, but can be loaded dynamically from configuration files.
+  * **`const` (Photocopied Flyer):** The literal value is baked directly into every caller's IL at compile time (`IL inlining`). Updating the master copy never updates already-distributed flyers until every caller recompiles.
+  * **`readonly` (Employee Badge):** Assigned at declaration or when onboarded in the constructor; stays fixed for that instance's lifetime.
+  * **`static readonly` (Shared Office Noticeboard):** Loaded once at startup from config; all callers read the single shared noticeboard at runtime.
 
 **💻 Code**
 ```csharp
@@ -730,7 +731,7 @@ public string CustomerName { get; set; } = null!; // Prevents compiler warning C
 **⚡ One-line answer**
 **Record** is a C# type providing compiler-synthesized value equality and non-destructive mutation.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Type choice dictates memory allocation and equality semantics. A class is a reference type on the heap, while a struct is a value type on the stack. A **record** is a specialized type providing **value equality**—evaluating equality by comparing internal property values rather than memory addresses. Records support **non-destructive mutation**: using the with expression to clone an object with modified properties while preserving immutability. I use classes for stateful services, structs for tiny primitives, and records for API DTOs."
+  > "Type choice dictates memory layout and equality semantics. A class is a reference type allocated on the heap, while a struct is a value type stored inline where declared—on the stack for local variables, or inline inside an enclosing class or array on the heap. A **record** is a specialized type providing **value equality** by comparing property values rather than memory addresses, plus **non-destructive mutation** via the `with` expression. I use classes for stateful services, structs for tiny primitives, and records for API DTOs."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Record** — type featuring compiler-synthesized value equality and formatted printing
@@ -761,15 +762,15 @@ var order3 = order1 with { Status = "Shipped" }; // Creates new record with modi
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "When would you choose a `struct` or `record struct` over a `class`?"  
-  * *Senior Answer:* "When the data structure is small ($\le 16$ bytes), immutable, short-lived, and instantiated frequently (e.g., `Point`, `DateTime`, `Money`). Structs avoid heap allocation and GC Gen 0 pressure. However, passing large structs ($> 64$ bytes) repeatedly creates stack copying overhead, making `class` or `in struct` preferable."
+  * *Senior Answer:* "When the data structure is small (16 bytes or less), immutable, short-lived, and instantiated frequently (e.g., `Point`, `DateTime`, `Money`). Structs avoid separate heap allocations and GC Gen 0 pressure. However, passing large structs (> 64 bytes) repeatedly creates copying overhead, making `class` or `in readonly struct` preferable."
 
 **📊 Quick comparison**
 | Type | Memory Location | Equality Semantics | Best Used For | What Must Be Done in Code |
 | :--- | :--- | :--- | :--- | :--- |
 | **`class`** | Heap (Managed) | Reference Identity (`ReferenceEquals`) | Long-lived domain entities, stateful services, repositories. | Use for EF Core entities and business services. |
-| **`struct`** | Stack / Inline | Value Equality (Bitwise) | Small geometric primitives ($\le 16$ bytes: `Point`, `DateTime`). | Keep fields $\le 16$ bytes and declare `readonly struct`. |
-| **`record class`**| Heap (Managed) | **Value Equality** (Generated) | API Request/Response DTOs, Event payloads, immutable messages. | Use `public record MyDto(int Id, string Name);`. |
-| **`record struct`**| Stack / Inline | **Value Equality** (Generated) | Stack-allocated lightweight immutable data models (`Money`, `Coordinate`). | Use `public readonly record struct Money(decimal Amount);`. |
+| **`struct`** | Stack (locals) / Inline (heap fields) | `ValueType.Equals` (uses reflection if refs/padding; no `==` operator) | Small geometric primitives (16 bytes or less: `Point`, `DateTime`). | Keep fields 16 bytes or less and declare `readonly struct`. |
+| **`record class`**| Heap (Managed) | **Value Equality** (`==` and `Equals` generated) | API Request/Response DTOs, Event payloads, immutable messages. | Use `public record MyDto(int Id, string Name);`. |
+| **`record struct`**| Stack (locals) / Inline (heap fields) | **Value Equality** (`==` and `Equals` generated) | Lightweight immutable data models (`Money`, `Coordinate`). | Use `public readonly record struct Money(decimal Amount);`. |
 
 ---
 
@@ -778,12 +779,12 @@ var order3 = order1 with { Status = "Shipped" }; // Creates new record with modi
 **⚡ One-line answer**
 **IDisposable** is an interface providing deterministic cleanup of unmanaged operating system resources.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "The garbage collector manages memory, but it cannot release **unmanaged resources**—operating system handles like file streams, database sockets, and network ports. Implementing IDisposable ensures **deterministic cleanup**—guaranteeing immediate resource release when work completes rather than waiting for non-deterministic finalizer runs. The using statement expands into a try-finally block, ensuring Dispose executes even during exceptions. Inside Dispose, invoking **GC.SuppressFinalize** informs the runtime to bypass the finalizer, preventing the object from promoting to Gen 1 and sparing garbage collector resources."
+  > "The garbage collector manages memory, but it cannot release **unmanaged resources** like file streams, database sockets, and network handles. Implementing IDisposable ensures **deterministic cleanup**—releasing resources right when work completes rather than waiting for an unpredictable finalizer. The using statement expands into a try-finally block so Dispose runs even if an exception occurs. Inside Dispose, calling **GC.SuppressFinalize** sets an object header flag telling the runtime to skip finalization, preventing unnecessary survival into Gen 1."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Deterministic cleanup** — developer-controlled immediate resource release bypassing garbage collection
 - ⭐ **Unmanaged resources** — operating system handles the garbage collector cannot free
-- ⭐ **GC.SuppressFinalize** — runtime call removing disposed objects from the finalization queue
+- ⭐ **GC.SuppressFinalize** — sets an object header flag instructing the runtime to skip finalization
 - **using statement** — syntactic sugar expanding into try-finally disposal blocks
 - **Finalizer** — non-deterministic fallback method invoked by garbage collection threads
 
@@ -805,12 +806,12 @@ public async Task ProcessFileAsync(string filePath)
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "Why should a class with a finalizer always call `GC.SuppressFinalize(this)` inside its `Dispose()` method?"  
-  * *Senior Answer:* "If `Dispose()` has already cleaned up the unmanaged resource, there is no need for the Finalizer to run. Objects with finalizers are promoted to GC Generation 1 or 2 and placed on the Finalization Queue, surviving initial collection and increasing memory pressure. Calling `GC.SuppressFinalize(this)` removes the object from the finalization queue, allowing the GC to collect it in Generation 0 immediately."
+  * *Senior Answer:* "Objects with finalizers are registered on the Finalization Queue at allocation. When unreachable, they survive Gen 0, get promoted to Gen 1, and move to the F-Reachable queue for the finalizer thread—only reaching Gen 2 if they survive Gen 1 before finalization finishes. Calling `GC.SuppressFinalize(this)` sets a bit in the object header so the runtime skips finalization, letting the GC reclaim it immediately in Gen 0."
 
 **📊 Quick comparison**
 | Pattern / Feature | When to Use | Execution Timing | Impact if Omitted |
 | :--- | :--- | :--- | :--- |
-| **`using var x = ...`** | Standard C# managed disposables (`FileStream`, `HttpClient`) | Immediate at end of enclosing scope | File lock or connection leak until GC runs. |
+| **`using var x = ...`** | Standard C# managed disposables (`FileStream`, `StreamReader`) | Immediate at end of enclosing scope | File lock or handle leak until GC runs. |
 | **`await using var x = ...`** | Async streams, database connections (`DbConnection`) | Asynchronous non-blocking cleanup | Blocks calling thread during network close. |
 | **Full Dispose Pattern (`Dispose(bool)`)**| Classes directly wrapping raw native OS pointers (`IntPtr`) | Immediate via Dispose or delayed via Finalizer | OS resource exhaustion (File handles, GDI handles). |
 
@@ -1023,7 +1024,7 @@ public class ExceptionHandlingMiddleware
 **⚡ One-line answer**
 **Filter pipeline** is the deterministic sequence executing authorization, resource, action, exception, and result filters.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "ASP.NET Core executes filters in a deterministic order remembered as TR-AER. First, an **authorization filter** verifies user identity and permissions, short-circuiting unauthorized requests with 401 or 403 status codes. Next, a **resource filter** wraps model binding, enabling high-speed response caching that bypasses subsequent stages entirely on cache hits. Then, an **action filter** runs immediately before and after the action method, validating model state and arguments. Finally, exception filters handle action errors, and result filters wrap the serialization of action results."
+  > "ASP.NET Core executes filters in a deterministic order remembered as **A-R-A-E-R** (Authorization, Resource, Action, Exception, Result). First, an **authorization filter** verifies user identity and permissions, short-circuiting unauthorized requests with 401 or 403. Next, a **resource filter** runs *before* model binding so cached hits can skip expensive JSON deserialization. Then, an **action filter** wraps controller execution to audit or validate arguments. Finally, exception filters catch action errors, and result filters wrap response execution."
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Authorization filter** — first executing filter verifying user credentials and permissions
@@ -1042,22 +1043,24 @@ public class ExceptionHandlingMiddleware
 
 **💻 Code**
 ```csharp
-// Custom Action Filter for Execution Timing & Auditing
+// Custom Action Filter using thread-safe per-request timing via HttpContext.Items
 public class ActionAuditFilter : IActionFilter
 {
-    private readonly Stopwatch _timer = new Stopwatch();
+    private const string StartKey = "__audit_start";
 
     public void OnActionExecuting(ActionExecutingContext context)
     {
-        _timer.Start();
-        // Inspect action arguments or model state before controller runs
+        context.HttpContext.Items[StartKey] = Stopwatch.GetTimestamp();
         Console.WriteLine($"Starting Action: {context.ActionDescriptor.DisplayName}");
     }
 
     public void OnActionExecuted(ActionExecutedContext context)
     {
-        _timer.Stop();
-        Console.WriteLine($"Finished in: {_timer.ElapsedMilliseconds} ms");
+        if (context.HttpContext.Items[StartKey] is long start)
+        {
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            Console.WriteLine($"Finished in: {elapsed.TotalMilliseconds:F1} ms");
+        }
     }
 }
 ```
@@ -1086,7 +1089,7 @@ flowchart TD
 | **`ResourceFilter`** | 2nd (Wraps model binding) | **Yes** (Cached response) | High-speed response caching, rate limiting. |
 | **`ActionFilter`** | 3rd (Wraps action method) | **Yes** (Model validation) | Auditing, ModelState validation, stopwatch timers. |
 | **`ExceptionFilter`** | 4th (On unhandled error) | **Yes** (Error response) | Action-specific domain exception handling. |
-| **`ResultFilter`** | 5th (Wraps serialization) | No | Modifying HTTP headers on formatted responses. |
+| **`ResultFilter`** | 5th (Wraps result execution) | **Yes** (`context.Cancel = true`) | Modifying HTTP headers or short-circuiting results. |
 
 ---
 
@@ -1165,14 +1168,14 @@ public class PayrollController : ControllerBase
 **⚡ One-line answer**
 **CORS** is a browser security mechanism governing cross-origin HTTP requests via server-approved headers.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "Browsers enforce the **Same-Origin Policy**—a core security rule preventing web pages from making requests to different domains, ports, or protocols. To allow frontend access, we configure CORS headers on the server. For complex requests, browsers dispatch a **preflight OPTIONS** request—an automatic probe asking whether the server permits specific methods and headers. The server answers with **Access-Control-Allow-Origin**—the header identifying trusted client domains. In Program.cs, UseCors must be placed strictly between UseRouting and UseAuthentication, and wildcard origins cannot be combined with credentials."
+  > "Browsers enforce the **Same-Origin Policy**—blocking frontend scripts from reading responses across different origins (scheme, host, or port). To permit cross-origin access, we configure CORS headers on the server. For non-simple requests, browsers send a **preflight OPTIONS** probe first to check allowed methods and headers. The server responds with **Access-Control-Allow-Origin** listing trusted origins. In `Program.cs`, place `UseCors` after `UseRouting` and before `UseAuthorization` (and endpoints), and never combine wildcard `*` with `AllowCredentials()`."
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Same-Origin Policy** — browser security restriction blocking scripts from calling different origins
+- ⭐ **Same-Origin Policy** — browser rule restricting scripts from reading cross-origin responses
 - ⭐ **Preflight OPTIONS** — preliminary HTTP probe verifying permitted methods and headers
 - ⭐ **Access-Control-Allow-Origin** — response header specifying origins allowed to read API responses
 - **AllowCredentials** — policy setting permitting cookies and authorization headers cross-origin
-- **Middleware ordering** — placing UseCors strictly between UseRouting and UseAuthentication
+- **Middleware ordering** — placing `UseCors` after `UseRouting` and before `UseAuthorization`
 
 **🧠 Memory hook**  
   * **Country Border Visa Checkpoint:** The browser is the immigration officer. Before allowing your React app to contact an external server, it asks the server: 'Do you permit visitors from domain X with method Y?'. If the server does not return `Access-Control-Allow-Origin`, the browser refuses to deliver the response.
@@ -1230,9 +1233,9 @@ app.UseAuthorization();
 - **Captive dependency** — runtime error caused by injecting scoped options into singletons
 
 **🧠 Memory hook**  
-  * **`IOptions` (Printed Employee Handbook):** Issued on your first day of joining; remains unchanged until you leave the company.
-  * **`IOptionsSnapshot` (Daily Morning Memo):** Delivered to your desk every morning; updates daily, but once printed for today, doesn't change during your workday.
-  * **`IOptionsMonitor` (Digital Stock Ticker):** Screen on the trading floor wall; updates continuously in real-time as prices fluctuate.
+  * **`IOptions` (Framed Wall Poster):** Printed once when the office opens; stays fixed until app restart.
+  * **`IOptionsSnapshot` (Polaroid Photo per Visit):** Scoped per HTTP request—takes a fresh snapshot for each request, so a Singleton cannot hold onto it.
+  * **`IOptionsMonitor` (Live CCTV Screen):** Singleton `.CurrentValue` + `OnChange` listener updating in real time inside Singletons and `BackgroundService`.
 
 **💻 Code**
 ```csharp
@@ -1379,7 +1382,7 @@ builder.Services.AddHttpClient<PaymentClient>(client =>
 | Approach | Sockets Reused? | Honors DNS Changes? | Recommended For Enterprise? |
 | :--- | :--- | :--- | :--- |
 | `using var client = new HttpClient()` | **No** (Causes Socket Exhaustion) | Yes | **Never (Anti-pattern)** |
-| `static HttpClient client = new ...` | Yes | **No** (DNS Stale Cache Bug) | Desktop/Console utility apps only |
+| `static HttpClient client = new ...` | Yes | Only if `PooledConnectionLifetime` is set | Set `SocketsHttpHandler.PooledConnectionLifetime` |
 | `IHttpClientFactory.CreateClient()` | **Yes (Pooled)** | **Yes (Rotated every 2 min)**| Good for dynamic URLs |
 | **Typed Client (`AddHttpClient<T>`)** | **Yes (Pooled)** | **Yes (Rotated every 2 min)**| **Best Practice for Microservices** |
 
@@ -1428,7 +1431,7 @@ if (customer != null && customer.VipStatus)
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "When does Eager Loading with multiple `.Include()` statements degrade database performance, and how do you resolve it?"  
-  * *Senior Answer:* "When including multiple child collections (e.g. `Orders` and `Addresses`), SQL Server generates a **Cartesian Explosion**, multiplying rows (e.g., 10 orders × 5 addresses = 50 duplicated rows per customer). We resolve this in EF Core by applying **`.AsSplitQuery()`**, instructing EF Core to execute separate, clean SQL queries for each collection and stitching them together in memory."
+  * *Senior Answer:* "When including multiple child collections (e.g. `Orders` and `Addresses`), SQL Server generates a **Cartesian Explosion**, multiplying rows (e.g., 10 orders × 5 addresses = 50 duplicated rows per customer). Adding **`.AsSplitQuery()`** runs separate SQL queries per collection and stitches results in memory—though note that separate queries can see concurrent writes unless wrapped in a `SNAPSHOT` or `REPEATABLE READ` transaction."
 
 **📊 Quick comparison**
 | Loading Strategy | Number of SQL Queries | Performance | Risk / Pitfall | When to Use |
@@ -1816,7 +1819,7 @@ public async Task<IActionResult> GetDataGood()
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "Why did `.Result` cause complete deadlocks in legacy .NET Framework ASP.NET, but causes ThreadPool Starvation in modern .NET Core?"  
-  * *Senior Answer:* "Legacy ASP.NET had a **`SynchronizationContext`** that restricted request continuations to a single thread at a time. The outer `.Result` blocked that thread, and the inner continuation waited for the same thread to free up, producing a classic mutual deadlock. Modern .NET Core **removed `SynchronizationContext`**, so deadlocks are rare, but threads are still blocked, exhausting the ThreadPool under load!"
+  * *Senior Answer:* "Legacy ASP.NET had a **`SynchronizationContext`** that serialized continuations per request, so blocking with `.Result` deadlocked immediately. ASP.NET Core **omitted `SynchronizationContext`** (though desktop/UI apps like WPF, WinForms, MAUI, and Blazor still use one). Without a `SynchronizationContext` in ASP.NET Core, `.Result` rarely deadlocks—instead, it blocks ThreadPool workers and causes starvation under load!"
 
 **📊 Quick comparison**
 | Method | Blocks Thread? | Throws | Recommended In Production? |
@@ -2106,7 +2109,7 @@ public sealed class RedisConnectionManager
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Factory Method** — creational pattern encapsulating the instantiation of a single product interface
-- ⭐ **Abstract Factory** — creational pattern producing families of related objects without classes
+- ⭐ **Abstract Factory** — creational pattern producing families of related objects without specifying their concrete classes
 - ⭐ **Keyed services** — .NET 8 DI feature resolving named service implementations dynamically
 - **Creational pattern** — design pattern abstracting object instantiation mechanisms
 - **Open/Closed principle** — enabling new product additions without modifying existing client code
@@ -2464,7 +2467,7 @@ ROLLBACK TRANSACTION; -- Data is 100% recovered!
 | **Command Category** | DML | **DDL** | **DDL** |
 | **WHERE Clause?** | **Yes** (`DELETE FROM T WHERE Id = 1`) | **No** (Empties entire table) | No |
 | **Transaction Rollback?** | **Yes** (Fully logged) | **Yes (Contrary to popular myth!)** | **Yes** (Inside active transaction) |
-| **Identity Reset?** | No (Retains current seed) | **Yes** (Resets to seed value 1) | Deletes table completely |
+| **Identity Reset?** | No (Retains current seed) | **Yes** (Resets to column's defined seed) | Deletes table completely |
 | **Triggers Fired?** | **Yes** (`AFTER DELETE` triggers run) | **No** (Bypasses triggers) | No |
 | **Foreign Key Block?** | Can delete if child rows deleted | **Blocked if FK reference exists**| Drops if no FK dependencies |
 
@@ -2545,12 +2548,12 @@ CREATE TABLE Customers (
 
 **⚠️ Likely follow-up**  
   * *Trap Question:* "How many NULL values does a Unique constraint allow in SQL Server vs PostgreSQL or Oracle?"  
-  * *Senior Answer:* "In SQL Server, a Unique Key constraint allows **strictly ONE NULL** value because SQL Server evaluates `NULL = NULL` for uniqueness constraints. In PostgreSQL, Oracle, and the ANSI SQL standard, a Unique constraint allows **multiple NULLs** because ANSI treats `NULL` as an unknown value that never equals another `NULL`."
+  * *Senior Answer:* "In SQL Server, a Unique Key constraint allows **at most ONE NULL** value because SQL Server's unique index check treats `NULL` as equal to `NULL` for key uniqueness (even though `NULL = NULL` is `UNKNOWN` in queries). In PostgreSQL, Oracle, and the ANSI SQL standard, a Unique constraint allows **multiple NULLs** because distinct `NULL`s are not treated as duplicates."
 
 **📊 Quick comparison**
 | Feature | Primary Key | Unique Key |
 | :--- | :--- | :--- |
-| **Nullability** | **Rejects all NULLs** (`NOT NULL` enforced) | Allows **strictly 1 NULL** in SQL Server |
+| **Nullability** | **Rejects all NULLs** (`NOT NULL` enforced) | Allows **at most 1 NULL** in SQL Server |
 | **Default Index Created** | **Clustered Index** | **Non-Clustered Index** |
 | **Count per Table** | Strictly **1** | **Multiple** (up to 999) |
 | **Referenced by FK?** | Yes | Yes |
@@ -2560,12 +2563,12 @@ CREATE TABLE Customers (
 ## Q47: Stored Procedure vs User-Defined Function (UDF)
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro, Accenture, Nagarro, EPAM.*
 **⚡ One-line answer**
-**Stored procedure** is a precompiled procedural T-SQL batch supporting transactions and data modifications.
+**Stored procedure** is a server-side T-SQL routine compiled on first execution and cached, supporting DML and transactions.
 **🗣️ Spoken answer (30–45 seconds)**
-  > "A **stored procedure** is procedural code supporting data modifications, output parameters, and explicit transaction management using BEGIN and COMMIT, but it cannot be embedded inside SELECT statements. Conversely, a user-defined function must be side-effect-free, returning a scalar or table. However, scalar functions cause **RBAR**—Row By Agonizing Row execution—evaluating line-by-line and killing parallelism. In production, I always use an **inline TVF**—an inline table-valued function that the SQL Server query optimizer inlines directly into the outer query execution plan."
+  > "A **stored procedure** is T-SQL procedural code whose execution plan is compiled on first run and cached. It supports data modifications, output parameters, and explicit transaction management using BEGIN and COMMIT, but cannot be embedded inside SELECT queries. Conversely, a user-defined function must be side-effect-free, returning a scalar or table. Scalar functions often cause **RBAR**—Row By Agonizing Row execution—killing parallelism. When reusable query logic is needed, I prefer an **inline TVF** so the optimizer inlines it directly into the outer execution plan."
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Stored procedure** — precompiled procedural routine supporting DML operations, parameters, and transactions
+- ⭐ **Stored procedure** — cached server-side routine supporting DML operations, parameters, and transactions
 - ⭐ **RBAR** — Row By Agonizing Row execution pattern degrading scalar function performance
 - ⭐ **Inline TVF** — table-valued function inlined by optimizer into parent query
 - **User-defined function** — side-effect-free routine returning scalar values or tables in queries
@@ -2620,7 +2623,7 @@ SELECT * FROM fn_GetActiveOrders(101);
 ## Q48: ACID Properties Explained with a Banking Scenario
 *Commonly asked at: TCS, Infosys, Cognizant, Wipro, Accenture, Walmart, Wells Fargo, EPAM.*
 **⚡ One-line answer**
-**ACID properties** is database transaction guarantees ensuring atomicity, consistency, isolation, and durability.
+**ACID properties** are database transaction guarantees ensuring atomicity, consistency, isolation, and durability.
 **🗣️ Spoken answer (30–45 seconds)**
   > "In banking transfers, ACID guarantees financial safety. **Atomicity** provides all-or-nothing execution: if debiting Account A succeeds but crediting Account B fails, the debit rolls back completely. Consistency ensures database rules—such as minimum balance constraints—are never violated. **Isolation** guarantees that concurrent transactions cannot see uncommitted, half-processed transfers, preventing dirty reads across ATM and web channels. Finally, Durability guarantees that once committed, records flush to the **write-ahead log** on disk, ensuring customer balances survive unexpected server crashes or total power grid failures."
 
@@ -2647,10 +2650,16 @@ BEGIN TRY
     SET Balance = Balance - 10000 
     WHERE AccountNumber = 101 AND Balance >= 10000;
 
+    IF @@ROWCOUNT = 0
+        THROW 50001, 'Insufficient funds or account missing', 1;
+
     -- 2. Consistency: Credit Account B
     UPDATE BankAccounts 
     SET Balance = Balance + 10000 
     WHERE AccountNumber = 202;
+
+    IF @@ROWCOUNT = 0
+        THROW 50002, 'Destination account missing', 1;
 
     -- 3. Durability: Commit to Write-Ahead Log
     COMMIT TRANSACTION;

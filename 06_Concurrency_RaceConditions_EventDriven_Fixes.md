@@ -34,7 +34,7 @@ When an interviewer asks:
 **Thread affinity** means the runtime constraint where the exact same OS thread acquiring a lock must release it.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The C# lock statement compiles to Monitor.Enter and enforces **thread affinity**—the runtime constraint requiring the exact same OS thread to release the lock. In asynchronous C#, continuations after await resume on arbitrary ThreadPool worker threads, throwing a **SynchronizationLockException**—an exception indicating an unauthorized thread attempted to release the lock. Instead, modern code utilizes **SemaphoreSlim**—a lightweight async-compatible primitive supporting non-blocking awaits via WaitAsync with zero thread affinity. In my project, replacing Monitor locks with SemaphoreSlim eliminated sync-over-async thread pool starvation completely.
+The C# `lock` statement compiles to `Monitor.Enter`/`Monitor.Exit` and enforces **thread affinity**—the runtime constraint requiring the exact same OS thread to release the lock. Because continuations after `await` resume on arbitrary ThreadPool worker threads, the compiler forbids `await` directly inside `lock` (`CS1996`), and manually splitting `Monitor.Enter`/`Monitor.Exit` across an `await` throws a **SynchronizationLockException**—an exception indicating an unauthorized thread attempted to release the lock. Instead, modern code utilizes **SemaphoreSlim**—a lightweight async-compatible primitive supporting non-blocking awaits via `WaitAsync` with zero thread affinity. In my project, replacing Monitor locks with `SemaphoreSlim` eliminated sync-over-async thread pool starvation completely.
 
 **🧠 Memory hook**
   * A C# `lock` is like a biometric fingerprint lock tied to one specific person's thumbprint. If you enter the room, do some work, and another person tries to lock the door behind you, the alarm goes off!
@@ -173,7 +173,7 @@ Using a single global lock creates a severe bottleneck by serializing all incomi
         public async Task<IDisposable> LockAsync(string key, CancellationToken ct = default)
         {
             RefCountedSemaphore item;
-            lock (_semaphores)
+            lock (_semaphores) // Guards compound RefCount increment/disposal check without awaiting inside lock
             {
                 if (_semaphores.TryGetValue(key, out item!))
                 {
@@ -186,8 +186,23 @@ Using a single global lock creates a severe bottleneck by serializing all incomi
                 }
             }
 
-            await item.Semaphore.WaitAsync(ct);
-            return new Releaser(_semaphores, key, item);
+            try
+            {
+                await item.Semaphore.WaitAsync(ct);
+                return new Releaser(_semaphores, key, item);
+            }
+            catch
+            {
+                // Roll back RefCount on cancellation or failure so dictionary entries/semaphores never leak
+                lock (_semaphores)
+                {
+                    if (--item.RefCount == 0 && _semaphores.TryRemove(key, out _))
+                    {
+                        item.Semaphore.Dispose();
+                    }
+                }
+                throw;
+            }
         }
 
         private sealed class Releaser : IDisposable
@@ -236,7 +251,7 @@ Using a single global lock creates a severe bottleneck by serializing all incomi
 **Distributed lock** means a cluster-wide mutual exclusion mechanism coordinating access to shared resources across multiple Kubernetes pods.
 
 **🗣️ Spoken answer (30–45 seconds)**
-In-process primitives like SemaphoreSlim only synchronize threads inside a single container process. When microservices scale across multiple Kubernetes pods, independent nodes reading shared databases experience a **distributed race condition**—a concurrent data conflict causing lost updates and corrupted balances. To prevent this, we enforce a **distributed lock**—a cluster-wide mutual exclusion mechanism implemented via Redis Redlock or Azure Blob Leases. Every lock acquisition returns a **fencing token**—a monotonically increasing number that the database validates to reject stale writes from paused nodes. In my project, distributed locks eliminated duplicate ledger entries.
+In-process primitives like `SemaphoreSlim` only synchronize threads inside a single container process. When microservices scale across multiple Kubernetes pods, independent nodes reading shared databases experience a **distributed race condition**—a concurrent data conflict causing lost updates and corrupted balances. To prevent this, we enforce a **distributed lock**—a cluster-wide mutual exclusion mechanism implemented via Redis Redlock, SQL `sp_getapplock`, or Azure Blob Leases. Because Redis and Blob Leases do not emit monotonic lock epochs natively, we pair them with a **fencing token**—a monotonically increasing database sequence or `rowversion` check rejecting stale writes from GC-paused pods. In my project, combining leases with optimistic version checks eliminated duplicate ledger entries.
 
 **🧠 Memory hook**
   * `SemaphoreSlim` is like an intercom inside Flat 101. Flat 102 and Flat 103 can't hear it!
@@ -245,8 +260,8 @@ In-process primitives like SemaphoreSlim only synchronize threads inside a singl
 **🎯 Terms the interviewer listens for**
 - ⭐ **Distributed lock** — cluster-wide mutual exclusion mechanism coordinating multiple application nodes
 - ⭐ **Distributed race condition** — concurrent mutations across independent pods causing lost data updates
-- ⭐ **Fencing token** — monotonically increasing number rejecting stale writes from lagging nodes
-- **Redis Redlock** — multi-node consensus locking algorithm for distributed environments
+- ⭐ **Fencing token** — monotonically increasing token (e.g., DB sequence or `rowversion`) rejecting stale writes from lagging nodes
+- **Redis Redlock** — multi-instance quorum lease algorithm with TTL auto-expiration for distributed locking
 - **Time-to-live (TTL)** — automatic expiration duration preventing permanent deadlocks on crash
 
 ### 3.1 Distributed Lock Solution 1: Azure Blob Lease
@@ -287,6 +302,9 @@ An **Azure Blob Lease** establishes an exclusive lock on an Azure Storage blob f
         private readonly BlobLeaseClient _leaseClient;
         private string? _leaseId;
         private CancellationTokenSource? _heartbeatCts;
+        private CancellationTokenSource _leaseLostCts = new();
+
+        public CancellationToken LeaseLostToken => _leaseLostCts.Token;
 
         public ResilientBlobLeaderElection(BlobContainerClient containerClient, string leaderBlobName)
         {
@@ -308,6 +326,7 @@ An **Azure Blob Lease** establishes an exclusive lock on an Azure Storage blob f
                 _leaseId = lease.LeaseId;
 
                 // Start background heartbeat to renew lease every 10 seconds while job is active
+                _leaseLostCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _heartbeatCts = new CancellationTokenSource();
                 _ = StartHeartbeatAsync(_heartbeatCts.Token);
                 return true;
@@ -324,7 +343,12 @@ An **Azure Blob Lease** establishes an exclusive lock on an Azure Storage blob f
             while (await timer.WaitForNextTickAsync(ct))
             {
                 try { await _leaseClient.RenewAsync(cancellationToken: ct); }
-                catch { break; } // Lease lost or cancelled
+                catch
+                {
+                    // Cancel active leader work immediately on renewal failure to prevent split-brain
+                    _leaseLostCts.Cancel();
+                    break;
+                }
             }
         }
 
@@ -347,20 +371,20 @@ An **Azure Blob Lease** establishes an exclusive lock on an Azure Storage blob f
 ### 3.2 Distributed Lock Solution 2: Redis Redlock Algorithm
 
 **⚡ One-line answer**
-**Redis Redlock** means a distributed locking algorithm acquiring majority consensus across independent Redis nodes with TTL auto-expiration.
+**Redis Redlock** means a multi-instance quorum lease algorithm acquiring locks across independent Redis nodes with TTL auto-expiration.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The **Redis Redlock** algorithm provides ultra-fast distributed mutual exclusion across multiple independent Redis instances. It uses atomic SET NX commands to acquire locks across a majority quorum of nodes. Every lock includes a **time-to-live (TTL)**—an automatic expiration period preventing permanent cluster deadlocks if a container pod crashes unexpectedly. If processing runs long, a background **watchdog timer**—a heartbeat thread extending key TTL periodically—prevents premature lock release. In my project, Redlock guarded high-frequency flash sale checkout paths, reducing concurrency conflicts to zero under ten thousand requests per second.
+The **Redis Redlock** algorithm provides fast, heuristic distributed mutual exclusion across multiple independent Redis instances. It uses atomic `SET NX PX` commands to acquire timed leases across a majority quorum of nodes (distinct from Paxos/Raft consensus). Every lock includes a **time-to-live (TTL)**—an automatic expiration period preventing permanent cluster deadlocks if a pod crashes. Because Redlock itself lacks native fencing tokens and remains vulnerable to long GC pauses or clock jumps, safety-critical writes must still enforce **Optimistic Concurrency Control (OCC)** or monotonic DB version checks. In my project, combining Redlock (or sharded Redis Lua atomic counters for hot flash-sale SKUs) with SQL concurrency checks eliminated overselling.
 
 **🧠 Memory hook**
   * Like a hotel RFID key card programmed to expire at 11:00 AM checkout.
-  * If you check out late, the system can renew it; if you vanish, the lock opens automatically at 11:01 AM so the next guest isn't locked out forever.
+  * If you check out late, the system can renew it; if you vanish, the lock opens automatically at 11:01 AM so the next guest isn't locked out forever—and the front desk still checks your booking version before updating the bill.
 
 **🎯 Terms the interviewer listens for**
-- ⭐ **Redis Redlock** — distributed consensus algorithm acquiring locks across independent nodes
+- ⭐ **Redis Redlock** — multi-instance quorum lease algorithm acquiring timed locks across independent nodes
 - ⭐ **Time-to-live (TTL)** — automatic expiration timeout preventing deadlocks after pod crashes
 - ⭐ **Watchdog timer** — background loop extending key expiration during long-running tasks
-- **Clock drift** — physical clock variance between nodes subtracted from validity
+- **Clock drift** — physical clock variance between nodes subtracted from lease validity
 - **Atomic SET NX** — Redis command setting keys only if non-existent
 
 **💻 Code**
@@ -383,7 +407,7 @@ The **Redis Redlock** algorithm provides ultra-fast distributed mutual exclusion
         }
     }
     ```
-  * **✅ Senior Production Code (Redis Redlock with Fencing Token):**
+  * **✅ Senior Production Code (Redis Redlock + DB Check; use sharded Redis Lua `DECRBY` for extreme hot-SKU throughput):**
     ```csharp
     // ✅ SENIOR FIX: Distributed Redlock across all Kubernetes pods
     public sealed class FlashSaleSeniorPattern
@@ -425,7 +449,7 @@ The **Redis Redlock** algorithm provides ultra-fast distributed mutual exclusion
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "During flash sales with 15,000 checkout requests/sec across 8 Kubernetes pods, in-process synchronization cannot protect inventory because pods do not share memory. We implemented distributed locking via Redis Redlock using atomic `SET NX PX` with a 5-second TTL and background watchdog renewal. This guaranteed that only one pod modified inventory at any millisecond, completely preventing stock overselling."
+    > "During flash sales across 8 Kubernetes pods, in-process synchronization cannot protect inventory because pods do not share memory. We can isolate per-SKU contention using distributed locks via Redis Redlock (`SET NX PX` with a bounded 5-second TTL), always backed by an atomic SQL `AvailableStock >= @Qty` check or `rowversion` check—because Redlock itself is lease-based and does not provide native fencing tokens. If 15,000 RPS hits a single hot SKU, serializing every request through Redlock + EF Core becomes a bottleneck, so at extreme scale we move hot-SKU stock decrements into atomic Redis Lua (`DECRBY` only if `>= qty`) and persist orders asynchronously."
 
 ---
 
@@ -617,6 +641,7 @@ Modern cloud message brokers enforce **at-least-once delivery**—a transport po
         public async Task HandleMessageAsync(ServiceBusReceivedMessage message, CancellationToken ct)
         {
             string messageId = message.MessageId;
+            var payment = JsonSerializer.Deserialize<PaymentMessage>(message.Body)!;
 
             await using var connection = await _db.CreateConnectionAsync(ct);
             await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -648,7 +673,7 @@ Modern cloud message brokers enforce **at-least-once delivery**—a transport po
                 SET Balance = Balance - @Amount 
                 WHERE AccountId = @AccountId AND Balance >= @Amount;";
 
-            int rows = await connection.ExecuteAsync(debitSql, transaction);
+            int rows = await connection.ExecuteAsync(debitSql, new { payment.AccountId, payment.Amount }, transaction);
             if (rows == 0) throw new InsufficientFundsException();
 
             // 3. Commit both deduplication record and business data atomically
@@ -747,10 +772,14 @@ A classic distributed flaw is the **dual-write problem**—a failure mode where 
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
+                // Claim uncommitted batch with UPDLOCK, READPAST (or FOR UPDATE SKIP LOCKED in Postgres)
+                // so concurrent worker pods never publish the same Outbox rows twice
+                await using var tx = await db.Database.BeginTransactionAsync(stoppingToken);
                 var pendingMessages = await db.OutboxMessages
-                    .Where(m => m.ProcessedOnUtc == null)
-                    .OrderBy(m => m.OccurredOnUtc)
-                    .Take(100)
+                    .FromSqlRaw(@"
+                        SELECT TOP (100) * FROM dbo.OutboxMessages WITH (UPDLOCK, READPAST)
+                        WHERE ProcessedOnUtc IS NULL
+                        ORDER BY OccurredOnUtc")
                     .ToListAsync(stoppingToken);
 
                 foreach (var msg in pendingMessages)
@@ -760,6 +789,7 @@ A classic distributed flaw is the **dual-write problem**—a failure mode where 
                 }
 
                 await db.SaveChangesAsync(stoppingToken);
+                await tx.CommitAsync(stoppingToken);
                 await Task.Delay(1000, stoppingToken);
             }
         }
@@ -946,7 +976,7 @@ Azure Cosmos DB measures database throughput in **Request Units (RU/s)**—a nor
 **Optimistic Concurrency Control** means checking HTTP ETags during document writes, aborting updates if another pod modified state.
 
 **🗣️ Spoken answer (30–45 seconds)**
-To prevent the lost update problem across distributed pods without expensive locks, Cosmos DB uses **Optimistic Concurrency Control (OCC)**—a pattern verifying version tokens during document updates. Every document includes a system-generated **ETag header**—a unique string timestamp updated on every write. When writing, microservices pass `If-Match: etag`; if another pod updated the record first, Cosmos DB rejects the write with **HTTP 412 Precondition Failed**—a status indicating the client's cached state is stale. In my project, handling 412 exceptions and retrying with fresh state prevented balance calculation errors.
+To prevent the lost update problem across distributed pods without expensive locks, Cosmos DB uses **Optimistic Concurrency Control (OCC)**—a pattern verifying version tokens during document updates. Every document includes a system-generated **ETag header**—an opaque quoted version token (`_etag` JSON property, returned in the `ETag` HTTP header) updated on every write. When writing, microservices pass `If-Match: etag`; if another pod updated the record first, Cosmos DB rejects the write with **HTTP 412 Precondition Failed**—a status indicating the client's cached state is stale. In my project, handling 412 exceptions and retrying with fresh state prevented balance calculation errors.
 
 **🧠 Memory hook**
   * You and another traveler both see Seat 42 available. You both click 'Confirm'.
@@ -957,7 +987,7 @@ To prevent the lost update problem across distributed pods without expensive loc
 - ⭐ **ETag header** — unique entity tag string tracking document version changes
 - ⭐ **HTTP 412 Precondition Failed** — error code returned when incoming ETags mismatch stored versions
 - **Lost update problem** — concurrent overwrites wiping out intermediate state modifications
-- **AccessCondition** — SDK condition enforcing If-Match validation on document mutations
+- **IfMatchEtag** — `ItemRequestOptions.IfMatchEtag` precondition enforcing `If-Match` validation in Cosmos v3 SDK
 
 **💻 Code**
   * **Scenario:** Shared corporate expense wallet balance of $50,000 accessed simultaneously by 40 distributed field agents submitting expense claims.
@@ -1033,10 +1063,10 @@ To prevent the lost update problem across distributed pods without expensive loc
 ### 6.1 Memory Spikes & LOH Fragmentation on Large Uploads
 
 **⚡ One-line answer**
-**Large Object Heap** means the .NET heap for allocations eighty-five kilobytes or larger, prone to memory fragmentation.
+**Large Object Heap** means the .NET heap for allocations eighty-five thousand bytes or larger, prone to memory fragmentation.
 
 **🗣️ Spoken answer (30–45 seconds)**
-Buffering large document uploads into memory buffers causes extreme spikes on the **Large Object Heap (LOH)**—a dedicated GC heap storing objects eighty-five kilobytes or larger. Because LOH sweeps in place without regular compaction, repeated allocations cause virtual memory fragmentation and trigger **Gen 2 GC pressure**, risking OutOfMemory crashes. We resolve this by implementing a **streaming upload**—piping incoming HTTP multipart streams directly to cloud storage using rented buffers from **ArrayPool**—a thread-safe buffer pool eliminating heap allocations. In my project, streaming cut API pod memory consumption by seventy percent.
+Buffering large document uploads into memory buffers causes extreme spikes on the **Large Object Heap (LOH)**—a dedicated GC heap storing objects eighty-five thousand bytes or larger. Because LOH sweeps in place without regular compaction, repeated allocations cause virtual memory fragmentation and trigger **Gen 2 GC pressure**, risking OutOfMemory crashes. We resolve this by implementing a **streaming upload**—piping incoming HTTP multipart streams directly to cloud storage using rented buffers from **ArrayPool**—a thread-safe buffer pool eliminating heap allocations. In my project, streaming cut API pod memory consumption by seventy percent.
 
 **🧠 Memory hook**
   * Instead of trying to dump a 20-liter water jar into your stomach all at once (allocating 100MB in RAM), you sip water continuously through a pipe as it arrives.
@@ -1176,7 +1206,7 @@ Uploading files to cloud storage before completing database writes risks creatin
 **UPDLOCK** means taking update locks upfront during SELECT queries to prevent concurrent shared-to-exclusive deadlock conversion cascades.
 
 **🗣️ Spoken answer (30–45 seconds)**
-A **cyclic deadlock** occurs when two concurrent transactions read the same row with shared locks, and then both attempt to update it. Because shared locks permit concurrent reads but block exclusive writes, neither can proceed, triggering a **lock conversion deadlock**. To fix this, we apply the **UPDLOCK** table hint—a query directive instructing SQL Server to acquire update locks immediately during the initial read. Update locks are mutually exclusive, forcing the second transaction to wait until the first completes. In my project, UPDLOCK eliminated cyclic deadlocks in our payment processing tables.
+A **cyclic deadlock** occurs when two concurrent transactions read the same row with shared locks, and then both attempt to update it. Because shared locks permit concurrent reads but block exclusive writes, neither can proceed, triggering a **lock conversion deadlock**. To fix this, we apply the **UPDLOCK** table hint—a query directive instructing SQL Server to acquire update locks immediately during the initial read. Update (U) locks allow plain Shared (S) readers to proceed while blocking other Update (U) and Exclusive (X) locks, forcing the second writer to wait at the initial read instead of colliding mid-update. In my project, UPDLOCK eliminated cyclic deadlocks in our payment processing tables.
 
 **🧠 Memory hook**
   * Two cars drive onto a narrow single-lane bridge from opposite directions. Both reach the middle and refuse to reverse—neither can move forward (Deadlock!).
@@ -1292,7 +1322,7 @@ When a single SQL query modifies more than five thousand rows, SQL Server initia
 **SemaphoreSlim** means a lightweight user-mode synchronization primitive supporting asynchronous non-blocking waits without thread affinity.
 
 **🗣️ Spoken answer (30–45 seconds)**
-The C# lock statement compiles to Monitor.Enter and enforces strict **thread affinity**—the exact same OS thread acquiring the lock must release it. In asynchronous C#, continuations after await resume on arbitrary ThreadPool worker threads, throwing a **SynchronizationLockException**—a runtime failure indicating an unauthorized thread attempted to exit the monitor. In contrast, **SemaphoreSlim**—a lightweight user-mode primitive supporting non-blocking waits via WaitAsync—has zero thread affinity, allowing any worker thread to release it safely. In my project, adopting SemaphoreSlim eliminated sync-over-async thread pool starvation across all endpoints.
+The C# `lock` statement compiles to `Monitor.Enter` and enforces strict **thread affinity**—the exact same OS thread acquiring the lock must release it. In asynchronous C#, continuations after `await` resume on arbitrary ThreadPool worker threads, so the compiler rejects `await` inside `lock` (`CS1996`) and manually splitting `Monitor.Enter`/`Exit` throws a **SynchronizationLockException**—a runtime failure indicating an unauthorized thread attempted to exit the monitor. In contrast, **SemaphoreSlim**—a lightweight user-mode primitive supporting non-blocking waits via `WaitAsync`—has zero thread affinity, allowing any worker thread to release it safely. In my project, adopting `SemaphoreSlim` eliminated sync-over-async thread pool starvation across all endpoints.
 
 **🧠 Memory hook**
   * `lock` is a biometric thumbprint scanner tied to one specific person.
@@ -1353,7 +1383,7 @@ The C# lock statement compiles to Monitor.Enter and enforces strict **thread aff
     }
     ```
   * **🗣️ What to Say in the Interview:**
-    > "In modern asynchronous C#, `lock (obj)` cannot be used because it enforces thread affinity. An async method resuming after an `await` executes on an arbitrary ThreadPool thread, throwing a `SynchronizationLockException`. If junior developers try to bypass this by calling `.GetAwaiter().GetResult()` inside a lock, they block the OS thread and cause thread pool starvation. We use `SemaphoreSlim(1, 1)` with `await WaitAsync()`, enabling non-blocking, thread-agnostic synchronization."
+    > "In modern asynchronous C#, `lock (obj)` cannot wrap an `await`—the C# compiler rejects it with `CS1996` because `Monitor` enforces thread affinity, and manually calling `Monitor.Enter`/`Exit` across an `await` throws a `SynchronizationLockException` when a different ThreadPool thread resumes. If junior developers try to bypass this by calling `.GetAwaiter().GetResult()` inside a lock, they block the OS thread and cause thread pool starvation. We use `SemaphoreSlim(1, 1)` with `await WaitAsync()`, enabling non-blocking, thread-agnostic synchronization."
 
 ---
 
@@ -1362,7 +1392,7 @@ The C# lock statement compiles to Monitor.Enter and enforces strict **thread aff
 **Distributed mutual exclusion** means using Redis Redlock or SQL sp_getapplock to serialize processing across horizontally scaled Kubernetes pods.
 
 **🗣️ Spoken answer (30–45 seconds)**
-When ten Kubernetes pods process simultaneous webhooks for the same customer, in-process locking fails completely. We enforce **distributed mutual exclusion** by acquiring a distributed lock using Redis Redlock or SQL sp_getapplock keyed to CustomerId. The webhook must provide an **idempotency key**—a unique identifier checked against an Inbox table before execution to discard duplicates. Furthermore, each lock acquisition issues a **fencing token**—a monotonically increasing number validated by the database to reject delayed writes from paused pods. In my project, this architecture eliminated duplicate balance top-up race conditions.
+When ten Kubernetes pods process simultaneous webhooks for the same customer, in-process locking fails completely. We enforce **distributed mutual exclusion** by acquiring a lease via Redis Redlock or SQL `sp_getapplock` keyed to `CustomerId`, paired with an **idempotency key**—a unique identifier enforced by a database unique constraint/Inbox table to discard duplicates. Because Redis/app locks do not emit monotonic lock epochs natively, we also enforce a **fencing token** (a database sequence or `rowversion` check) so stale writes from paused pods are rejected. In my project, this architecture eliminated duplicate balance top-up race conditions.
 
 **🧠 Memory hook**
   * Two people at two different ATM machines across town trying to withdraw the entire bank balance at the exact same millisecond. The database version token or distributed lock ensures only the first transaction commits and the second is rejected.
@@ -1370,8 +1400,8 @@ When ten Kubernetes pods process simultaneous webhooks for the same customer, in
 **🎯 Terms the interviewer listens for**
 - ⭐ **Distributed mutual exclusion** — cluster-wide protocol ensuring only one pod processes an entity
 - ⭐ **Idempotency key** — unique request token identifying duplicate webhook payloads
-- ⭐ **Fencing token** — monotonically increasing number rejecting stale writes from lagging nodes
-- **Redis Redlock** — distributed consensus algorithm acquiring locks across independent nodes
+- ⭐ **Fencing token** — monotonically increasing DB sequence or version check rejecting stale writes from lagging nodes
+- **Redis Redlock** — multi-instance quorum lease algorithm acquiring timed locks across independent nodes
 - **Optimistic Concurrency Control (OCC)** — concurrency mechanism verifying version tokens before persisting updates
 
 **💻 Code**
@@ -1845,7 +1875,7 @@ Storing semaphores inside a **ConcurrentDictionary** without a cleanup policy cr
         public async Task<IDisposable> LockAsync(string key, CancellationToken ct = default)
         {
             RefCountedItem item;
-            lock (_locks)
+            lock (_locks) // Guards compound RefCount increment/disposal check without awaiting inside lock
             {
                 if (_locks.TryGetValue(key, out item!))
                 {
@@ -1858,8 +1888,23 @@ Storing semaphores inside a **ConcurrentDictionary** without a cleanup policy cr
                 }
             }
 
-            await item.Semaphore.WaitAsync(ct);
-            return new Releaser(_locks, key, item);
+            try
+            {
+                await item.Semaphore.WaitAsync(ct);
+                return new Releaser(_locks, key, item);
+            }
+            catch
+            {
+                // Roll back RefCount on cancellation or failure so dictionary entries/semaphores never leak
+                lock (_locks)
+                {
+                    if (--item.RefCount == 0 && _locks.TryRemove(key, out _))
+                    {
+                        item.Semaphore.Dispose();
+                    }
+                }
+                throw;
+            }
         }
 
         private sealed class Releaser : IDisposable
@@ -2043,9 +2088,7 @@ The Cosmos DB Change Feed Processor manages consumer concurrency across horizont
 Because two-phase commit locks database resources across networks and causes availability bottlenecks, microservices implement the **Saga pattern**—an architecture coordinating distributed workflows through a sequence of local database transactions. If any step fails, the workflow executes a **compensating transaction**—an explicit semantic rollback action like issuing a payment refund. For complex multi-step workflows, we favor **saga orchestration**—a centralized state machine orchestrating commands and retries explicitly rather than relying on decentralized event choreography. In my project, an orchestrator saga safely processed multi-service travel bookings.
 
 **🧠 Memory hook**
-  * Booking a vacation trip: Flight $
-ightarrow$ Hotel $
-ightarrow$ Rental Car. You pay for each one individually. If the rental car is sold out, you don't stay stranded—you call the hotel and airline to issue refunds (compensating actions) in reverse order!
+  * Booking a vacation trip: Flight -> Hotel -> Rental Car. You pay for each one individually. If the rental car is sold out, you don't stay stranded—you call the hotel and airline to issue refunds (compensating actions) in reverse order!
 
 **🎯 Terms the interviewer listens for**
 - ⭐ **Saga pattern** — distributed transaction coordination pattern executing local database transactions sequentially
@@ -2055,9 +2098,7 @@ ightarrow$ Rental Car. You pay for each one individually. If the rental car is s
 - **Eventual consistency** — architectural state where distributed systems converge to consistency over time
 
 **💻 Code**
-  * **Scenario:** Travel booking portal executing Flight Booking ($500) $
-ightarrow$ Hotel Booking ($300) $
-ightarrow$ Rental Car ($100). The rental car API fails due to zero inventory.
+  * **Scenario:** Travel booking portal executing Flight Booking ($500) -> Hotel Booking ($300) -> Rental Car ($100). The rental car API fails due to zero inventory.
   * **❌ Bad Junior Approach:** Calling HTTP endpoints sequentially inside a `try/catch` and assuming throwing an exception 'rolls back' previous services. The flight and hotel remain booked and charged, while the customer gets no car!
   * **✅ Senior Production Code (Orchestrated Saga with MassTransit State Machine):**
     ```csharp
@@ -2089,13 +2130,14 @@ ightarrow$ Rental Car ($100). The rental car API fails due to zero inventory.
                     .Publish(ctx => new BookFlightCommand(ctx.Message.BookingId))
                     .TransitionTo(ProcessingFlight));
 
-            // COMPENSATING TRANSACTION FLOW: If downstream car booking fails:
+            // COMPENSATING TRANSACTION FLOW: Compensate only steps already completed before failure
             DuringAny(
                 When(CarBookingFailed)
                     .TransitionTo(Compensating)
-                    // Trigger compensations in reverse order!
-                    .Publish(ctx => new CancelHotelCommand(ctx.Saga.HotelBookingId))
-                    .Publish(ctx => new RefundFlightCommand(ctx.Saga.FlightBookingId))
+                    .If(ctx => ctx.Saga.HotelBookingId != Guid.Empty,
+                        binder => binder.Publish(ctx => new CancelHotelCommand(ctx.Saga.HotelBookingId)))
+                    .If(ctx => ctx.Saga.FlightBookingId != Guid.Empty,
+                        binder => binder.Publish(ctx => new RefundFlightCommand(ctx.Saga.FlightBookingId)))
                     .Finalize());
         }
     }
