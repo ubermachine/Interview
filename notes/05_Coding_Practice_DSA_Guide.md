@@ -171,6 +171,47 @@ public static IList<IList<int>> Subsets(int[] nums)
 
 ---
 
+## 8. Quick C# String & Array Prompts (From Interview Comments)
+
+* **Reverse a string without `Array.Reverse`:** Two-pointer swap on `char[]` in `O(N)` time, `O(N)` space.
+* **Two-Sum (numbers in array summing to target):** Single-pass `Dictionary<int, int>` complement lookup in `O(N)` time.
+* **Count character occurrences in a string:** Frequency map using `Dictionary<char, int>` in `O(N)` time.
+
+```csharp
+// 1. Reverse a string
+public static string ReverseString(string s)
+{
+    char[] chars = s.ToCharArray();
+    for (int l = 0, r = chars.Length - 1; l < r; l++, r--)
+        (chars[l], chars[r]) = (chars[r], chars[l]);
+    return new string(chars);
+}
+
+// 2. Two-Sum: indices of two numbers summing to target
+public static (int i, int j)? TwoSum(int[] nums, int target)
+{
+    var seen = new Dictionary<int, int>();
+    for (int i = 0; i < nums.Length; i++)
+    {
+        int need = target - nums[i];
+        if (seen.TryGetValue(need, out int prev)) return (prev, i);
+        seen[nums[i]] = i;
+    }
+    return null;
+}
+
+// 3. Count occurrences of each character
+public static Dictionary<char, int> CountChars(string s)
+{
+    var counts = new Dictionary<char, int>();
+    foreach (char ch in s)
+        counts[ch] = counts.GetValueOrDefault(ch) + 1;
+    return counts;
+}
+```
+
+---
+
 ## 6. Dynamic Programming
 * Compute the nth Fibonacci number using memoization.
 * Solve the 0/1 Knapsack problem.

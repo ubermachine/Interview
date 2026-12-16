@@ -225,3 +225,144 @@ public class NotificationManager(IEmailService emailService)
     public void NotifyUser(string email) => emailService.Send(email, "Welcome!");
 }
 ```
+
+---
+
+## 8. Value Types, Reference Types, Boxing & Unboxing
+
+* **Value Types (`int`, `struct`, `enum`, `bool`):** Store the actual data directly (typically on the stack or inline inside a containing object) and copy by value on assignment.
+* **Reference Types (`class`, `string`, `interface`, arrays):** Stored on the managed heap; variables hold a reference (pointer) to the object.
+* **Boxing & Unboxing:** Boxing wraps a value type inside an `object` on the heap (extra allocation + GC pressure). Unboxing extracts the value type back via explicit cast and throws `InvalidCastException` if the exact underlying type does not match.
+
+```csharp
+int myInt = 42;
+object boxed = myInt;      // Boxing (allocates on heap)
+int unboxed = (int)boxed;  // Unboxing (must match original type)
+// double bad = (double)boxed; // Throws InvalidCastException
+```
+
+---
+
+## 9. `sealed`, `readonly` vs. `const`, Extension Methods & Method Hiding
+
+* **`sealed`:** Prevents a class from being inherited (`sealed class MyClass`) or prevents a derived `override` method from being overridden further.
+* **`const` vs. `readonly`:**
+  * `const`: Compile-time constant, implicitly `static`, must be initialized at declaration with a literal/compile-time expression.
+  * `readonly`: Runtime constant, assignable **at declaration** or **inside a constructor** (`static readonly` for type-level, instance `readonly` per object).
+* **Extension Methods:** Static methods inside a `static` class using `this` on the first parameter to add behavior to an existing type without modifying its source.
+* **Static Members in Non-Static Classes & Private Constructors:** A non-static class can still declare `static` fields/methods. A `private` constructor blocks external `new` instantiation (used in Singleton or static-factory classes).
+* **Method Hiding (`new` keyword) vs. Overriding (`virtual`/`override`):** Overriding participates in runtime polymorphism; `new` hides the base method only when called through the derived reference (calling through a base reference still runs the base method).
+* **Explicit Interface Implementation:** Resolves method-name collisions when implementing multiple interfaces (`void IPrinter.Print()` / `void IScanner.Print()`).
+
+```csharp
+public class BaseClass
+{
+    public virtual void Greet() => Console.WriteLine("Base virtual");
+    public void Show() => Console.WriteLine("Base hidden");
+}
+
+public class DerivedClass : BaseClass
+{
+    public override void Greet() => Console.WriteLine("Derived override");
+    public new void Show() => Console.WriteLine("Derived hiding");
+}
+
+BaseClass b = new DerivedClass();
+b.Greet(); // Output: Derived override (runtime polymorphism)
+b.Show();  // Output: Base hidden (method hiding is resolved by variable type)
+
+public static class StringExtensions
+{
+    public static int WordCount(this string str) =>
+        str.Split([' ', '.', '?'], StringSplitOptions.RemoveEmptyEntries).Length;
+}
+```
+
+---
+
+## 10. CLR Compilation, Garbage Collection & `IDisposable`
+
+* **Execution Pipeline:** C# Source (`.cs`) → **Roslyn Compiler** → **IL (Intermediate Language)** in `.dll`/`.exe` → **CLR + JIT Compiler** → Native Machine Code executed on CPU.
+* **Garbage Collector (GC):** Automatically reclaims unused **managed** heap memory (mark-and-sweep across Generations 0, 1, and 2). Avoid calling `GC.Collect()` manually in normal application code.
+* **`IDisposable` & `Dispose()` vs. Finalizer (`~ClassName()`):**
+  * GC does **not** know how to close unmanaged resources (file handles, DB connections, sockets, GDI handles, streams).
+  * `IDisposable` + `using` deterministically calls `Dispose()` immediately when exiting scope (compiled as `try { ... } finally { obj.Dispose(); }`).
+  * A **Finalizer** (`~Demo()`) is a fallback invoked non-deterministically by the GC—never called directly.
+* **Common Causes of Memory Leaks in C#:** Unsubscribed event handlers (`+=` without `-=`), static collections growing indefinitely, undisposed `IDisposable` objects, active `Timer`s, and unbounded in-memory caches.
+
+```csharp
+public class FileLogger(string path) : IDisposable
+{
+    private readonly StreamWriter _writer = new(path);
+
+    public void Log(string message) => _writer.WriteLine(message);
+    public void Dispose() => _writer.Dispose();
+}
+
+using var logger = new FileLogger("app.log");
+logger.Log("Started"); // Dispose() runs automatically at end of scope
+```
+
+---
+
+## 11. Parameter Modifiers (`ref`, `out`, `in`) & `Span<T>`
+
+| Modifier | Caller Must Initialize? | Inside Method | Typical Use |
+| :--- | :--- | :--- | :--- |
+| **`ref`** | Yes | Can read and modify | In-place mutation of caller's variable |
+| **`out`** | No | **Must** assign before returning | Returning extra values (e.g., `int.TryParse`) |
+| **`in`** | Yes | **Read-only** reference | Passing large `struct`s without copying |
+
+* **`string` vs. `StringBuilder` vs. `Span<char>`:**
+  * `string` is immutable (repeated concatenation allocates new strings).
+  * `StringBuilder` is mutable and avoids intermediate allocations in loops.
+  * `Span<T>` (`stackalloc` or slice of array/string `ReadOnlySpan<char>`) is a stack-only view for zero-heap-allocation slicing and parsing.
+
+```csharp
+void DoubleRef(ref int x) => x *= 2;
+void InitOut(out int y) => y = 10;
+void PrintIn(in int z) => Console.WriteLine(z);
+
+Span<int> numbers = stackalloc int[5]; // Stack-only, zero heap allocation
+```
+
+---
+
+## 12. Collections, `IEnumerable` vs. `IQueryable` & `yield return`
+
+* **Generic vs. Non-Generic Collections:** Prefer generic collections (`List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`) for type safety and zero boxing over legacy non-generic `ArrayList` / `Hashtable`. Arrays are fixed-size; `List<T>` resizes dynamically.
+* **`IEnumerable<T>` vs. `IQueryable<T>`:**
+  * `IEnumerable<T>` (`System.Collections.Generic`): LINQ-to-Objects; filters **in memory** after data is loaded.
+  * `IQueryable<T>` (`System.Linq`): LINQ-to-SQL / EF Core; translates the expression tree into **SQL** so filtering/sorting happens on the database server.
+* **Deferred Execution & `yield return` vs. `return`:**
+  * LINQ queries execute only when enumerated (`foreach`, `.ToList()`, `.Count()`).
+  * `return list` builds the entire collection in memory first (*"Here is the whole box"*).
+  * `yield return` produces items lazily one at a time (*"Vending machine: take one item now, ask again for the next"*).
+
+```csharp
+IEnumerable<int> GetNumbersLazily(int max)
+{
+    for (int i = 1; i <= max; i++)
+        yield return i; // No list allocated upfront
+}
+```
+
+---
+
+## 13. Concurrency, Thread Safety, `lock` vs. `Monitor` & `Task.Run`
+
+* **`Thread` vs. `Task` vs. `async/await`:**
+  * `Thread` is a heavyweight OS thread.
+  * `Task` represents a logical unit of work scheduled on the ThreadPool (or I/O completion).
+  * `async/await` is non-blocking for **I/O-bound** work (DB, HTTP, files). Use `await Task.Run(...)` only to offload **CPU-bound** work (heavy math, PDF/image processing, `Parallel.For` + `ConcurrentBag<T>`). If a method just forwards a `Task` with no extra logic, return the `Task` directly.
+* **`lock` vs. `Monitor` vs. `Interlocked` vs. `volatile`:**
+  * `lock (obj)` is compiler syntactic sugar over `Monitor.Enter` + `try/finally` + `Monitor.Exit`. Use `Monitor.TryEnter(obj, timeout)` when you need a timeout instead of waiting forever (or `Wait()`/`Pulse()`/`PulseAll()`).
+  * `volatile` guarantees cross-thread **memory visibility** (prevents stale CPU/register caching of a flag like `volatile bool _stop`), **not atomicity** (`counter++` is Read + Increment + Write, so `volatile` does **not** make `counter++` thread-safe—use `Interlocked.Increment(ref counter)` or `lock`).
+
+| Concurrency Bug | Cause | Fix |
+| :--- | :--- | :--- |
+| **Race Condition / Lost Update** | Two threads read/modify/write shared state concurrently | `lock`, `Interlocked` |
+| **Deadlock** | Thread A holds X waiting for Y; Thread B holds Y waiting for X | Consistent lock order, `Monitor.TryEnter` timeout |
+| **Livelock** | Threads stay active reacting to each other but make no progress | Randomized backoff / better coordination |
+| **Starvation** | Threads never get CPU/resources due to blocking | Keep locks short, avoid sync-over-async on ThreadPool |
+| **Memory Visibility** | Thread reads stale cached value | `volatile`, `lock`, or `Interlocked` |

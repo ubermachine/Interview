@@ -45,3 +45,41 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
     Predicate = check => check.Tags.Contains("ready")
 });
 ```
+
+---
+
+## Agile Delivery & Handling Tight Deadlines
+
+* **Agile Methodology:** Iterative and incremental software delivery organized into short **sprints**, focusing on continuous stakeholder collaboration, rapid feedback, and adapting to changing requirements.
+* **How to Handle a Tight Deadline:**
+  1. **Clarify scope & lock the MVP:** Identify what is strictly required for release vs. what can move to a follow-up sprint.
+  2. **Break down & de-risk early:** Tackle the riskiest integration/database dependencies first so blockers surface immediately.
+  3. **Communicate trade-offs transparently:** Flag timeline/scope risks early to leads/stakeholders instead of silently accumulating unreviewed tech debt or skipping automated checks.
+
+---
+
+## Microservices Patterns: Orchestration, CQRS & MediatR
+
+* **Orchestration vs. Choreography:**
+  * **Orchestration** uses one central coordinator (like a conductor) to direct each step—e.g., `Order Orchestrator → Order → Inventory → Payment → Shipping`—and trigger **compensating rollbacks** (release inventory, cancel order) if Payment fails.
+  * **Choreography** lets services react independently to domain events with no central coordinator.
+* **CQRS (Command Query Responsibility Segregation):** Separates **Commands** (write/mutate state, return no domain data) from **Queries** (read state, no side effects), enabling independent scaling and optimized read models.
+* **MediatR:** Implements the Mediator pattern in .NET—decouples controllers from handlers by dispatching commands, queries, and notifications. *(Note: CQRS is an architectural pattern and does not strictly require MediatR.)*
+
+---
+
+## Asynchronous Messaging & RabbitMQ
+
+* **Why RabbitMQ Instead of Direct REST Calls:** Direct REST couples availability (`Order → Payment` fails immediately if Payment is down). With RabbitMQ, Order publishes an event over a persistent connection and returns quickly while Payment processes asynchronously.
+* **Core Building Blocks:**
+  * **Producer → Exchange → Binding/Routing Key → Queue → Consumer.** Producers never publish directly to queues; they publish to an **Exchange**:
+    * **Direct:** Exact routing key match (`payment.completed`).
+    * **Fanout:** Broadcasts to all bound queues (Pub/Sub).
+    * **Topic:** Wildcard pattern match (`order.*`, `payment.*`).
+    * **Headers:** Routes by message header attributes.
+* **Reliability, Scaling & Error Handling:**
+  * **Manual `ACK` vs. `AutoAck`:** Prefer **Manual `ACK`** after processing completes—if a consumer crashes mid-work without `ACK`, RabbitMQ redelivers the message (`AutoAck` risks losing messages on crash).
+  * **Durability:** You need **both** a `durable: true` queue **and** `persistent` messages for messages to survive a broker restart, plus **Publisher Confirms** so publishers don't silently drop messages if the broker is down.
+  * **Prefetch Count & Competing Consumers:** `Prefetch` caps unacknowledged messages per consumer; multiple consumer instances on one queue load-balance work (note: ordering is preserved only for a single queue with a single consumer).
+  * **DLQ, TTL & Poison Messages:** Messages that fail repeatedly (e.g., invalid JSON/schema) route to a **Dead Letter Queue (DLQ)** after retries; **TTL** expires time-sensitive messages like OTPs.
+  * **Idempotency:** Consumers must safely ignore duplicate deliveries (e.g., track processed `OrderId` / `MessageId` so a retry never double-charges).

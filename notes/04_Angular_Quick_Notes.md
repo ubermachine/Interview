@@ -92,3 +92,104 @@ export class DemoService {
   }
 }
 ```
+
+| Feature | Promise | Observable |
+| :--- | :--- | :--- |
+| **Execution** | Single value, eager (runs immediately) | Multiple values over time, lazy (runs on subscribe) |
+| **Cancellation** | Not natively cancellable | `unsubscribe()` / `takeUntilDestroyed()` |
+| **Operators** | `.then()` / `.catch()` / `async-await` | `map`, `filter`, `switchMap`, `mergeMap`, `debounceTime`, `forkJoin`, `combineLatest` |
+
+---
+
+## 4. Component Structure, Data Binding & Key Decorators
+
+Every Angular component combines a **class** (logic), **template** (HTML), **styles** (CSS/SCSS), and **`@Component` metadata**.
+
+* **4 Data Binding Modes:**
+  * Interpolation: `{{ title }}`
+  * Property binding: `[src]="imageUrl"`
+  * Event binding: `(click)="onClick()"`
+  * Two-way binding: `[(ngModel)]="name"` (requires `FormsModule`)
+* **Essential Decorators:**
+  * **Class:** `@Component`, `@Directive`, `@Pipe`, `@Injectable`
+  * **Property:** `@Input()`, `@Output()`, `@ViewChild()` (template/child component), `@ContentChild()` (projected `<ng-content>`)
+  * **Method/Property Host:** `@HostListener`, `@HostBinding`
+  * **DI Parameter:** `@Inject`, `@Self`, `@SkipSelf`, `@Optional`
+
+---
+
+## 5. Angular Lifecycle Hooks (Execution Order)
+
+1. **`ngOnChanges`** — runs before `ngOnInit` and whenever `@Input()` values change.
+2. **`ngOnInit`** — runs once after first input initialization (ideal for initial data loading).
+3. **`ngDoCheck`** — runs on every change detection cycle for custom check logic.
+4. **`ngAfterContentInit`** — runs once after external `<ng-content>` is projected.
+5. **`ngAfterContentChecked`** — runs after every check of projected content.
+6. **`ngAfterViewInit`** — runs once after the component's view and child views initialize (safe for `@ViewChild` DOM access).
+7. **`ngAfterViewChecked`** — runs after every check of the component's view and child views.
+8. **`ngOnDestroy`** — runs just before destruction (unsubscribe observables, clear timers).
+
+---
+
+## 6. Component Communication
+
+* **Parent → Child:** `@Input()` (or signal `input()`).
+* **Child → Parent:** `@Output()` + `EventEmitter` (or `output()`).
+* **Sibling / Unrelated Components:** Shared `@Injectable({ providedIn: 'root' })` service exposing a `BehaviorSubject` (`asObservable()`) or Angular `signal()`.
+
+```typescript
+@Injectable({ providedIn: 'root' })
+export class SharedService {
+  private readonly messageSource = new BehaviorSubject<string>('Initial');
+  readonly currentMessage$ = this.messageSource.asObservable();
+
+  updateMessage(msg: string): void {
+    this.messageSource.next(msg);
+  }
+}
+```
+
+---
+
+## 7. `<ng-content>`, `<ng-template>` & `<ng-container>`
+
+* **`<ng-content>` (Content Projection / Transclusion):** Inserts parent-provided HTML into a child component, including multi-slot projection with `select="[card-body]"`.
+* **`<ng-template>`:** Defines an inert template block that is **not rendered** until referenced (`*ngIf` `else`, `ngTemplateOutlet`).
+* **`<ng-container>`:** Logical grouping wrapper that adds **zero extra DOM elements**.
+
+```html
+<!-- Multi-slot content projection -->
+<div class="card">
+  <h3><ng-content select="[card-title]"></ng-content></h3>
+  <div><ng-content select="[card-body]"></ng-content></div>
+</div>
+
+<!-- ng-container + ng-template without extra DOM wrapper -->
+<ng-container *ngIf="isReady; else loadingTpl">
+  <p>Loaded!</p>
+</ng-container>
+<ng-template #loadingTpl><p>Loading...</p></ng-template>
+```
+
+---
+
+## 8. Forms, Custom Pipes, Lazy Loading, Guards & Interceptors
+
+* **Template-Driven vs. Reactive Forms:**
+  * **Template-Driven (`FormsModule` + `ngModel`):** Logic and validation live in HTML; good for simple forms.
+  * **Reactive (`ReactiveFormsModule` + `FormGroup` / `FormControl` / `Validators`):** Defined and tested in TypeScript; best for complex, dynamic forms.
+* **Custom Pipe:** Implement `PipeTransform` (`@Pipe({ name: 'reverseText', standalone: true })`).
+* **Lazy Loading:** Load route modules/components on demand (`loadChildren` / `loadComponent`) to shrink the initial bundle.
+* **Route Guards & HTTP Interceptors:** Guards (`CanActivate` / functional `CanActivateFn`) protect routes; Interceptors attach auth headers (`Authorization: Bearer <token>`) and handle global HTTP errors.
+
+---
+
+## 9. `NgZone`, Change Detection (`OnPush`), RxJS `Subject` & `forkJoin`
+
+* **Change Detection & `NgZone`:**
+  * `ChangeDetectionStrategy.Default` checks the component tree after async events tracked by `Zone.js`.
+  * `ChangeDetectionStrategy.OnPush` checks only when `@Input()` references change, a local DOM event fires, an `async` pipe / Signal emits, or `ChangeDetectorRef.detectChanges()` is called.
+  * Use `ngZone.runOutsideAngular(...)` for high-frequency timers/animations so they don't trigger unnecessary Angular checks, and `ngZone.run(...)` to re-enter when UI needs updating.
+* **`Observable` vs. `Subject`:** Standard `Observable` is typically unicast/cold (starts per subscriber); `Subject` is multicast/hot and can both emit (`.next()`) and be subscribed to by multiple listeners.
+* **Concurrent API Calls:** `forkJoin({ users, orders })` waits for all observables to complete in parallel; `combineLatest([a$, b$])` re-emits whenever any source emits after all have emitted once.
+* **Angular vs. AngularJS:** AngularJS (1.x) was JavaScript + `$scope`/two-way digest cycles; modern Angular (2+) is TypeScript-based with components, hierarchical DI, RxJS, Signals, and AOT compilation.

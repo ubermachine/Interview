@@ -144,3 +144,134 @@ CREATE NONCLUSTERED INDEX IX_Customers_City
 ON dbo.Customers (City)
 INCLUDE (Name);
 ```
+
+*(In ADO.NET, besides `SqlDataReader` for connected forward-only reads, `SqlDataAdapter.Fill(DataTable)` supports disconnected mode and `conn.BeginTransaction()` / `Commit()` / `Rollback()` handles explicit transactions.)*
+
+---
+
+## 9. SQL Command Categories, `DELETE` vs. `TRUNCATE` vs. `DROP`, Constraints & `CHAR` vs. `VARCHAR`
+
+* **Command Categories:**
+  * **DDL:** `CREATE`, `ALTER`, `DROP`, `TRUNCATE`
+  * **DML:** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`
+  * **DCL:** `GRANT`, `REVOKE`
+  * **TCL:** `COMMIT`, `ROLLBACK`, `SAVEPOINT`
+* **`DELETE` vs. `TRUNCATE` vs. `DROP`:**
+  * `DELETE`: DML, row-by-row logged, supports `WHERE`, fires triggers, can be rolled back.
+  * `TRUNCATE`: DDL, minimally logged page deallocation, removes all rows (no `WHERE`), resets `IDENTITY`, much faster, blocked if referenced by an enabled `FOREIGN KEY` (can still be rolled back inside an explicit SQL Server transaction).
+  * `DROP`: Removes the entire table schema, data, indexes, and constraints.
+* **Constraints:** `NOT NULL`, `UNIQUE`, `PRIMARY KEY` (unique + not null), `FOREIGN KEY` (referential integrity), `CHECK`, `DEFAULT`.
+* **`CHAR` vs. `VARCHAR`:** `CHAR(n)` pads unused characters with trailing spaces (wasting space and hurting search/comparison if over-sized); `VARCHAR(n)` (or `NVARCHAR(n)` for Unicode; Oracle calls it `VARCHAR2`) stores only actual string length.
+* **Why Over-Normalization Can Slow Reads:** Heavy normalization requires multi-table `JOIN`s and maintaining indexes across many tables—selective **denormalization** trades controlled redundancy for faster read-heavy reporting.
+
+---
+
+## 10. Joins, Set Operators, Execution Order, `CASE` & `COALESCE`
+
+* **Joins:** `INNER JOIN` (matching rows only), `LEFT JOIN` (all left + matching right), `RIGHT JOIN` (all right + matching left), `FULL OUTER JOIN` (all from both), `CROSS JOIN` (Cartesian product).
+* **Set Operators:**
+  * `UNION` (combines and removes duplicates—sorts/hashes) vs. `UNION ALL` (keeps duplicates, **faster**).
+  * `INTERSECT` (rows in both) and `EXCEPT` (rows in first query not in second; called `MINUS` in Oracle).
+* **`WHERE` vs. `HAVING` & Logical Query Execution Order:**
+  `FROM → JOIN → ON → WHERE` (filters rows before grouping) → `GROUP BY → HAVING` (filters groups after aggregation) → `SELECT → ORDER BY → TOP / OFFSET-FETCH`.
+* **`CASE` & `COALESCE`:** `CASE WHEN ... THEN ... ELSE ... END` handles conditional logic; `COALESCE(a, b, 'fallback')` returns the first non-`NULL` expression.
+* **Scalar Function vs. Stored Procedure:** Functions (`LEN`, `ROUND`, user-defined scalar/TVF) can be called inside `SELECT`/`WHERE` and should not modify table state; Stored Procedures are precompiled batches that can execute DML, manage transactions, and return multiple result sets or output parameters.
+
+---
+
+## 11. Triggers & Magic Tables (`INSERTED` & `DELETED`)
+
+A **trigger** is a special stored procedure that runs automatically on table/view DML (`AFTER INSERT/UPDATE/DELETE` or `INSTEAD OF`) or DDL events (`CREATE`/`ALTER`/`DROP`).
+* SQL Server exposes two read-only in-memory **magic tables** inside DML triggers:
+  * **`INSERTED`:** holds newly inserted rows (`INSERT`) or new values (`UPDATE`).
+  * **`DELETED`:** holds deleted rows (`DELETE`) or old values (`UPDATE`).
+* **Rule:** `INSERTED` and `DELETED` can contain **multiple rows**—always write set-based SQL, never single-row variable assignments (`SELECT @id = Id FROM INSERTED`).
+
+```sql
+CREATE OR ALTER TRIGGER dbo.trg_Employees_Audit
+ON dbo.Employees
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    INSERT INTO dbo.EmployeeAudit (EmployeeID, NewSalary, ChangedAt)
+    SELECT i.EmployeeID, i.Salary, SYSUTCDATETIME()
+    FROM INSERTED AS i;
+END;
+```
+
+---
+
+## 12. Views, Indexed Views, Temp Tables (`#` vs. `##`), `UPDATE JOIN` & `PIVOT`
+
+* **Standard View vs. Indexed (Materialized) View:** Standard views store only the query definition and compute at runtime. SQL Server **Indexed Views** (materialized views created `WITH SCHEMABINDING` + a unique clustered index) physically store precomputed results on disk for fast reads at the cost of write maintenance.
+* **Temp Tables:** `#LocalTemp` (scoped to current session) vs. `##GlobalTemp` (visible across all sessions until every referencing session closes), stored in `tempdb`.
+
+```sql
+-- Real-world set-based UPDATE with JOIN + WITH (NOLOCK)
+UPDATE crds
+SET crds.DisputeId = crc.rec_id
+FROM dbo.Cyclo_Recon_Dispute_Status AS crds
+INNER JOIN dbo.Cyclo_Recon_C_Dispute AS crc WITH (NOLOCK)
+    ON crds.Recon_Dispute_Key = crc.Recon_Dispute_Key
+WHERE crds.DisputeId IS NULL
+  AND crds.Status_Code = 'R3';
+
+-- PIVOT: transpose yearly counts into columns
+SELECT *
+FROM (
+    SELECT Rec_ID, YEAR(last_modified) AS Years
+    FROM dbo.Cyclo_Recon_Dispute_Status
+    WHERE DisputeId IS NULL
+) AS SourceTable
+PIVOT (
+    COUNT(Rec_ID) FOR Years IN ([2021], [2022], [2023], [2024], [2025])
+) AS PT;
+```
+
+---
+
+## 13. ACID, Error Handling, Deadlocks, Livelocks & `WITH (NOLOCK)`
+
+* **ACID:** **Atomicity** (all or nothing), **Consistency** (valid state before/after), **Isolation** (concurrent transactions don't corrupt each other), **Durability** (committed changes survive crashes).
+* **Error Handling:** Wrap transactional DML in `BEGIN TRY ... BEGIN CATCH` and inspect `ERROR_NUMBER()` / `ERROR_MESSAGE()`, rolling back when `@@TRANCOUNT > 0`.
+* **Deadlock vs. Livelock:**
+  * **Deadlock:** Two sessions block each other holding locks; SQL Server picks a victim and rolls it back (error `1205`). Prevent by keeping transactions short and accessing tables in a consistent order.
+  * **Livelock:** Sessions aren't blocked—they stay active retrying/reacting to each other without making progress.
+* **`WITH (NOLOCK)`:** Reads without shared locks (equivalent to `READ UNCOMMITTED`), reducing read blocking on hot tables—but risks **dirty reads**, missing rows, or duplicate reads during page splits.
+* **Backups & Automation:** **Full**, **Differential**, **Transaction Log**, and **File/Filegroup** backups; **SQL Server Agent** schedules recurring jobs and maintenance plans.
+
+---
+
+## 14. Window Functions, Sharding vs. Partitioning & Common SQL Queries
+
+* **`ROW_NUMBER()` vs. `RANK()` vs. `DENSE_RANK()`:** `ROW_NUMBER` gives unique sequential numbers (`1, 2, 3, 4`); `RANK` ties equal values and leaves gaps (`1, 2, 2, 4`); `DENSE_RANK` ties equal values with no gaps (`1, 2, 2, 3`).
+* **Partitioning vs. Sharding:** **Partitioning** splits one large table into smaller physical partitions inside the **same** database; **Sharding** horizontally splits data across **multiple** separate database servers/instances.
+
+```sql
+-- 1. Second-highest salary per department
+SELECT emp_name, salary, dept_name
+FROM (
+    SELECT e.emp_name, e.salary, d.dept_name,
+           DENSE_RANK() OVER (PARTITION BY e.dept_id ORDER BY e.salary DESC) AS rnk
+    FROM dbo.emp AS e
+    JOIN dbo.dept AS d ON e.dept_id = d.dept_id
+) AS ranked
+WHERE rnk = 2;
+
+-- 2. Top 5 employees earning above company average
+SELECT TOP (5) employee_id, employee_name, salary
+FROM dbo.employees
+WHERE salary > (SELECT AVG(salary) FROM dbo.employees)
+ORDER BY salary DESC;
+
+-- 3. Swap Gender ('M' <-> 'F') in one single-pass UPDATE
+UPDATE dbo.employees
+SET gender = CASE gender WHEN 'M' THEN 'F' WHEN 'F' THEN 'M' ELSE gender END;
+
+-- 4. Find employees earning more than their manager (Self-Join)
+SELECT e.EmployeeID, e.Salary
+FROM dbo.Employee AS e
+JOIN dbo.Employee AS m ON e.ManagerID = m.EmployeeID
+WHERE e.Salary > m.Salary;
+```
