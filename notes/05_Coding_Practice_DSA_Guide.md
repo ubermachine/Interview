@@ -1,43 +1,33 @@
 # 05. Coding Practice & DSA Patterns (C#)
 
-> **Source Gist:** [`Coding Practice`](https://gist.github.com/ubermachine/b8899fe890f6cffe8b29ba9d053ca6c2)  
-> **Scope:** High-frequency live coding interview problems across Arrays/Strings, Searching/Sorting, Linked Lists, Stacks/Queues, Recursion/Backtracking, Dynamic Programming, and Graphs—with clean C# reference implementations.
+> **Source Gist:** [`Coding Practice`](https://gist.github.com/ubermachine/b8899fe890f6cffe8b29ba9d053ca6c2)
 
 ---
 
-## 🎯 Pattern Cheat Table (Quick Revision)
+## Commonly Asked Coding Questions
 
-| Category | Core Problems to Practice | Primary Pattern | Target Complexity |
-| :--- | :--- | :--- | :--- |
-| **1. Arrays & Strings** | Reverse in-place, Remove duplicates (sorted), Max Subarray (Kadane), Move zeros, Anagrams, Longest palindromic substring | Two Pointers / Sliding Window / Frequency Array | $O(N)$ time, $O(1)$–$O(N)$ space |
-| **2. Searching & Sorting** | Binary search, QuickSort/MergeSort, Kth largest/smallest, Search rotated sorted array | Divide & Conquer / `PriorityQueue<T, int>` | $O(\log N)$ search / $O(N \log N)$ sort |
-| **3. Linked Lists** | Reverse list, Detect cycle, Middle node, Merge two sorted lists | Iterative 3-pointer / Floyd Slow-Fast pointers | $O(N)$ time, $O(1)$ space |
-| **4. Stacks & Queues** | Stack using Queues (and vice versa), Postfix evaluation, Balanced parentheses | LIFO Stack / Two Queues | $O(N)$ time |
-| **5. Recursion & Backtracking** | String permutations, N-Queens, Subsets (Power Set), Tower of Hanoi | Choose -> Explore -> Unchoose (DFS tree) | Exponential ($O(2^N)$ / $O(N!)$) |
-| **6. Dynamic Programming** | Nth Fibonacci (memoized), 0/1 Knapsack, Longest Common Subsequence, Edit Distance | Top-Down Memoization / Bottom-Up Tabulation | $O(N)$ to $O(N \cdot M)$ |
-| **7. Graphs** | BFS & DFS traversal, Cycle detection, Dijkstra shortest path, Bipartite check | Adjacency List + Queue/Stack/`PriorityQueue` | $O(V + E)$ / $O((V + E)\log V)$ |
+## 1. Array and String Manipulation
+* Reverse an array or string in-place.
+* Remove duplicates from a sorted array.
+* Find the maximum subarray sum (Kadane's Algorithm).
+* Move all zeros to the end of the array.
+* Check if two strings are anagrams.
+* Find the longest palindromic substring.
 
----
-
-## 1. Array & String Manipulation
-
-**Practice Checklist:** Reverse in-place • Remove duplicates from sorted array • Kadane's Maximum Subarray Sum • Move zeros to end • Valid Anagram • Longest Palindromic Substring.
-
-### Kadane's Algorithm & Valid Anagram (C#)
 ```csharp
-// 1. Maximum Subarray Sum (Kadane's Algorithm) — O(N) time, O(1) space
+// Kadane's Algorithm (Maximum Subarray Sum) — O(N) time, O(1) space
 public static int MaxSubArray(int[] nums)
 {
-    int currentSum = nums[0], bestSum = nums[0];
+    int current = nums[0], best = nums[0];
     for (int i = 1; i < nums.Length; i++)
     {
-        currentSum = Math.Max(nums[i], currentSum + nums[i]);
-        bestSum = Math.Max(bestSum, currentSum);
+        current = Math.Max(nums[i], current + nums[i]);
+        best = Math.Max(best, current);
     }
-    return bestSum;
+    return best;
 }
 
-// 2. Valid Anagram (ASCII lowercase) — O(N) time, O(1) space
+// Check if two strings are anagrams — O(N) time, O(1) space
 public static bool IsAnagram(string s, string t)
 {
     if (s.Length != t.Length) return false;
@@ -53,47 +43,25 @@ public static bool IsAnagram(string s, string t)
 }
 ```
 
-### Move Zeros & Remove Sorted Duplicates In-Place
-```csharp
-// Move all zeros to end while keeping relative order — O(N) time, O(1) space
-public static void MoveZeroes(int[] nums)
-{
-    int write = 0;
-    for (int read = 0; read < nums.Length; read++)
-    {
-        if (nums[read] != 0)
-            (nums[write++], nums[read]) = (nums[read], nums[write]);
-    }
-}
-```
-
 ---
 
-## 2. Searching & Sorting
-
-**Practice Checklist:** Standard Binary Search • QuickSort / MergeSort • Kth Largest Element (`PriorityQueue`) • Search in Rotated Sorted Array.
+## 2. Searching and Sorting
+* Implement binary search.
+* Sort an array using quicksort or mergesort.
+* Find the kth largest/smallest element in an array.
+* Search in a rotated sorted array.
 
 ```csharp
-// Search in Rotated Sorted Array (no duplicates) — O(log N) time, O(1) space
-public static int SearchRotated(int[] nums, int target)
+// Standard Binary Search — O(log N)
+public static int BinarySearch(int[] nums, int target)
 {
     int left = 0, right = nums.Length - 1;
     while (left <= right)
     {
         int mid = left + (right - left) / 2;
         if (nums[mid] == target) return mid;
-
-        // Left half is sorted
-        if (nums[left] <= nums[mid])
-        {
-            if (target >= nums[left] && target < nums[mid]) right = mid - 1;
-            else left = mid + 1;
-        }
-        else // Right half is sorted
-        {
-            if (target > nums[mid] && target <= nums[right]) left = mid + 1;
-            else right = mid - 1;
-        }
+        if (nums[mid] < target) left = mid + 1;
+        else right = mid - 1;
     }
     return -1;
 }
@@ -102,40 +70,42 @@ public static int SearchRotated(int[] nums, int target)
 ---
 
 ## 3. Linked Lists
-
-**Practice Checklist:** Reverse a Linked List • Detect Cycle (Floyd's Tortoise & Hare) • Find Middle Node • Merge Two Sorted Linked Lists.
+* Reverse a linked list.
+* Detect a cycle in a linked list.
+* Find the middle element of a linked list.
+* Merge two sorted linked lists.
 
 ```csharp
-public sealed class ListNode(int val, ListNode? next = null)
+public class ListNode(int val, ListNode? next = null)
 {
     public int Val = val;
     public ListNode? Next = next;
 }
 
-// Reverse Linked List iteratively — O(N) time, O(1) space
+// Reverse a linked list in-place — O(N) time, O(1) space
 public static ListNode? ReverseList(ListNode? head)
 {
     ListNode? prev = null, curr = head;
-    while (curr is not null)
+    while (curr != null)
     {
-        var nextTemp = curr.Next;
+        var next = curr.Next;
         curr.Next = prev;
         prev = curr;
-        curr = nextTemp;
+        curr = next;
     }
     return prev;
 }
 
-// Floyd's Cycle Detection — O(N) time, O(1) space
+// Detect cycle using Slow & Fast pointers
 public static bool HasCycle(ListNode? head)
 {
     var slow = head;
     var fast = head;
-    while (fast?.Next is not null)
+    while (fast?.Next != null)
     {
         slow = slow!.Next;
         fast = fast.Next.Next;
-        if (ReferenceEquals(slow, fast)) return true;
+        if (slow == fast) return true;
     }
     return false;
 }
@@ -143,25 +113,25 @@ public static bool HasCycle(ListNode? head)
 
 ---
 
-## 4. Stacks & Queues
-
-**Practice Checklist:** Stack using Queues / Queue using Stacks • Evaluate Postfix (RPN) Expression • Balanced Parentheses.
+## 4. Stacks and Queues
+* Implement a stack using queues and vice versa.
+* Evaluate a postfix expression.
+* Check for balanced parentheses in an expression.
 
 ```csharp
-// Check Balanced Brackets — O(N) time, O(N) space
-public static bool IsValidBrackets(string s)
+// Balanced parentheses — O(N) time, O(N) space
+public static bool IsBalanced(string s)
 {
     var stack = new Stack<char>();
     foreach (char ch in s)
     {
-        switch (ch)
+        if (ch is '(' or '{' or '[') stack.Push(ch);
+        else
         {
-            case '(': stack.Push(')'); break;
-            case '{': stack.Push('}'); break;
-            case '[': stack.Push(']'); break;
-            default:
-                if (stack.Count == 0 || stack.Pop() != ch) return false;
-                break;
+            if (stack.Count == 0) return false;
+            char top = stack.Pop();
+            if ((ch == ')' && top != '(') || (ch == '}' && top != '{') || (ch == ']' && top != '['))
+                return false;
         }
     }
     return stack.Count == 0;
@@ -170,60 +140,65 @@ public static bool IsValidBrackets(string s)
 
 ---
 
-## 5. Recursion & Backtracking
-
-**Practice Checklist:** Permutations of a String/Array • N-Queens • Subsets (Power Set) • Tower of Hanoi.
+## 5. Recursion and Backtracking
+* Generate all permutations of a string.
+* Solve the N-Queens problem.
+* Find subsets of a set.
+* Implement the Tower of Hanoi.
 
 ```csharp
-// Generate All Subsets (Backtracking template: Choose -> Explore -> Unchoose)
+// Find all subsets of a set
 public static IList<IList<int>> Subsets(int[] nums)
 {
     var result = new List<IList<int>>();
     var current = new List<int>();
 
-    void Backtrack(int index)
+    void Dfs(int index)
     {
         result.Add([.. current]);
         for (int i = index; i < nums.Length; i++)
         {
             current.Add(nums[i]);
-            Backtrack(i + 1);
+            Dfs(i + 1);
             current.RemoveAt(current.Count - 1);
         }
     }
 
-    Backtrack(0);
+    Dfs(0);
     return result;
 }
 ```
 
 ---
 
-## 6. Dynamic Programming (DP)
-
-**Practice Checklist:** Nth Fibonacci (Memoized / Iterative) • 0/1 Knapsack • Longest Common Subsequence (LCS) • Edit Distance (Levenshtein).
+## 6. Dynamic Programming
+* Compute the nth Fibonacci number using memoization.
+* Solve the 0/1 Knapsack problem.
+* Find the longest common subsequence.
+* Calculate the minimum number of edits (edit distance) to convert one string to another.
 
 ```csharp
-// Top-Down Memoized Fibonacci — O(N) time, O(N) space (eliminates exponential O(2^N) recomputation)
-public static long FibMemo(int n, Dictionary<int, long>? memo = null)
+// Nth Fibonacci using Memoization — O(N) time, O(N) space
+public static long Fib(int n, Dictionary<int, long>? memo = null)
 {
     if (n <= 1) return n;
     memo ??= new Dictionary<int, long>();
-    if (memo.TryGetValue(n, out long cached)) return cached;
-
-    return memo[n] = FibMemo(n - 1, memo) + FibMemo(n - 2, memo);
+    if (memo.TryGetValue(n, out long value)) return value;
+    return memo[n] = Fib(n - 1, memo) + Fib(n - 2, memo);
 }
 ```
 
 ---
 
 ## 7. Graphs
-
-**Practice Checklist:** Depth-First Search (DFS) & Breadth-First Search (BFS) • Cycle Detection (Directed vs. Undirected) • Dijkstra Shortest Path (`PriorityQueue`) • Bipartite Graph Check (2-Coloring BFS).
+* Implement depth-first search (DFS) and breadth-first search (BFS).
+* Detect cycles in a graph.
+* Find the shortest path using Dijkstra's algorithm.
+* Check if a graph is bipartite.
 
 ```csharp
-// BFS Traversal on an Adjacency List — O(V + E) time
-public static List<int> BfsTraversal(int start, Dictionary<int, List<int>> graph)
+// Breadth-First Search (BFS) — O(V + E) time
+public static List<int> Bfs(int start, Dictionary<int, List<int>> graph)
 {
     var order = new List<int>();
     var visited = new HashSet<int> { start };
@@ -234,12 +209,10 @@ public static List<int> BfsTraversal(int start, Dictionary<int, List<int>> graph
     {
         int node = queue.Dequeue();
         order.Add(node);
-
         if (!graph.TryGetValue(node, out var neighbors)) continue;
         foreach (int next in neighbors)
         {
-            if (visited.Add(next))
-                queue.Enqueue(next);
+            if (visited.Add(next)) queue.Enqueue(next);
         }
     }
     return order;

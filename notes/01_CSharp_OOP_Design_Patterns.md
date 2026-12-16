@@ -1,125 +1,102 @@
 # 01. C# OOP, SOLID & Design Patterns
 
-> **Source Gist:** [`C# 1`](https://gist.github.com/ubermachine/bd0e70be14798e07613d3ef793feaed0)  
-> **Scope:** Abstract Class vs. Interface, Unit Testing Libraries, Constructors & Chaining, Singleton & Enterprise Design Patterns, Static Classes, OOP Pillars, and SOLID Principles.
+> **Source Gist:** [`C# 1`](https://gist.github.com/ubermachine/bd0e70be14798e07613d3ef793feaed0)
 
 ---
 
 ## 1. Abstract Class vs. Interface
 
-### In Plain Words (How to Say & Remember It)
-* **Abstract Class:** A shared parent class you cannot create with `new`. Use it when child classes share **fields, constructors, or common helper code** (*"is-a"* — `UpiProcessor` **is a** `PaymentProcessor`).
-* **Interface:** A simple checklist of methods/properties a class agrees to provide (*"can-do"* — `UpiProcessor` **can** send receipts). A class can inherit **only one** base class, but it can implement **multiple** interfaces.
-* **Memory Hook:** **Abstract class = your family parent** (only one, shares DNA/fields). **Interface = skill badges** (a person can hold many badges like *CanDrive*, *CanSwim*).
-* **Modern C# Note:** Starting with **C# 8 (.NET Core 3.0+)**, interfaces support **default method implementations** so library authors can add new methods without breaking existing callers—but interfaces still cannot hold instance fields or constructors.
+### What is an Abstract Class and why is it used?
+An **abstract class** is a class that cannot be instantiated directly (`new`), and it can contain both `abstract` and concrete methods. It is used to define a common structure or base class, enforce rules, provide default behavior, and support code reuse.
 
-| Feature | Abstract Class | Interface |
-| :--- | :--- | :--- |
-| **Instantiate with `new`?** | No | No |
-| **Multiple per class?** | **No** (single inheritance only) | **Yes** (implement many) |
-| **Instance fields & constructor?** | **Yes** | **No** |
-| **Best for** | Shared base state & *"is-a"* family | Capabilities & loose coupling (*"can-do"*) |
+### What is an Interface?
+An **interface** is a contract that defines what a class must do or have. A class can inherit only one base class, but it can implement multiple interfaces. *(Starting with C# 8 / .NET Core 3.0+, default method implementations can also be added inside an interface, though interfaces still cannot hold instance fields.)*
 
 ```csharp
 public interface INotifiable
 {
     void SendReceipt(string recipient);
 
-    // Default interface implementation available since C# 8+
-    void LogAudit(string message) => Console.WriteLine($"[AUDIT] {message}");
+    // Default implementation (supported since C# 8+)
+    void LogAudit(string message) => Console.WriteLine($"Audit: {message}");
 }
 
 public abstract class PaymentProcessor
 {
-    // Shared state (not allowed in an interface)
-    protected readonly string Currency;
-
-    protected PaymentProcessor(string currency) => Currency = currency;
-
-    // Must be overridden by concrete subclasses
     public abstract bool Process(decimal amount);
 
-    // Shared concrete behavior reused across subclasses
-    public void PrintHeader() => Console.WriteLine($"Processing in {Currency}");
+    // Default concrete behavior shared by subclasses
+    public void PrintStatus() => Console.WriteLine("Processing payment...");
 }
 
-public sealed class UpiProcessor : PaymentProcessor, INotifiable
+public class UpiProcessor : PaymentProcessor, INotifiable
 {
-    public UpiProcessor() : base("INR") { }
-
     public override bool Process(decimal amount) => amount > 0;
-
-    public void SendReceipt(string recipient) =>
-        Console.WriteLine($"UPI receipt sent to {recipient}");
+    public void SendReceipt(string recipient) => Console.WriteLine($"Sent to {recipient}");
 }
 ```
 
 ---
 
-## 2. Unit Testing Frameworks in C#
+## 2. Unit Testing Libraries in C#
 
-The three primary unit testing frameworks in the .NET ecosystem are **xUnit**, **NUnit**, and **MSTest** (often paired with mocking libraries such as **Moq** or **NSubstitute**, and assertion libraries like **FluentAssertions** / **Shouldly**):
-
-| Framework | Key Characteristics | Common Attributes |
-| :--- | :--- | :--- |
-| **xUnit** | Default modern choice for .NET Core / ASP.NET Core; creates a fresh test-class instance per test method for isolation | `[Fact]`, `[Theory]`, `[InlineData]` |
-| **NUnit** | Feature-rich parameterized assertions and flexible test lifecycle hooks | `[Test]`, `[TestCase]`, `[SetUp]` |
-| **MSTest** | Official Microsoft framework integrated directly into Visual Studio templates | `[TestClass]`, `[TestMethod]`, `[DataRow]` |
+Common libraries to write unit test cases in C# are **xUnit**, **NUnit**, and **MSTest** (often used with **Moq** or **NSubstitute** for mocking).
 
 ```csharp
 using Xunit;
 
-public class PricingCalculatorTests
+public class MathTests
 {
     [Theory]
-    [InlineData(1000, 10, 900)]
-    [InlineData(500, 0, 500)]
-    public void ApplyDiscount_ReturnsExpectedTotal(decimal price, decimal percent, decimal expected)
+    [InlineData(2, 3, 5)]
+    [InlineData(10, 5, 15)]
+    public void Add_ReturnsExpectedSum(int a, int b, int expected)
     {
-        decimal actual = price - (price * percent / 100m);
-        Assert.Equal(expected, actual);
+        Assert.Equal(expected, a + b);
     }
 }
 ```
 
 ---
 
-## 3. Constructors & Constructor Chaining
+## 3. Constructor & Constructor Chaining
 
 ### What is a Constructor?
-A **constructor** is a special method sharing the class's exact name (with no return type) that runs automatically when an instance is created to establish a valid initial object state. Constructors can be parameterless, parameterized, overloaded, `private` (for factories/singletons), or `static` (runs once before first type access).
+A **constructor** is a special method in a class that is automatically called when an object of that class is created. Constructors have the same name as the class they belong to, have no return type, and are used to initialize the object's state. Constructors can be parameterized or parameterless (default).
 
 ### What is Constructor Chaining?
-**Constructor chaining** lets one constructor delegate initialization to another constructor to eliminate duplicate validation or setup code:
-* `: this(...)` calls an overloaded constructor inside the **same class**.
-* `: base(...)` calls a constructor on the **parent (base) class**.
+**Constructor chaining** is a technique where one constructor calls another constructor within the same class or in the base class. This is useful for reusing initialization logic and avoiding code duplication:
+* Use **`this(...)`** to call another constructor in the **same class**.
+* Use **`base(...)`** to call a constructor in the **base class**.
 
 ```csharp
 public class Person
 {
-    public string Name { get; }
-    public int Age { get; }
+    private string _name;
+    private int _age;
 
-    // Primary constructor with validation
+    // Primary constructor
     public Person(string name, int age)
     {
-        Name = string.IsNullOrWhiteSpace(name) ? "Unknown" : name;
-        Age = Math.Max(0, age);
+        _name = name;
+        _age = age;
     }
 
-    // Chains to primary constructor in the same class via `this`
+    // Secondary constructor (chains to the primary constructor)
     public Person(string name) : this(name, 0) { }
 
+    // Another secondary constructor (chains to the primary constructor)
     public Person() : this("Unknown", 0) { }
+
+    public void Display() => Console.WriteLine($"Name: {_name}, Age: {_age}");
 }
 
-public sealed class Employee : Person
+public class Employee : Person
 {
     public string Department { get; }
 
-    // Chains to the parent class constructor via `base`
-    public Employee(string name, int age, string department)
-        : base(name, age)
+    // Calls the base class constructor using `base`
+    public Employee(string name, int age, string department) : base(name, age)
     {
         Department = department;
     }
@@ -130,106 +107,99 @@ public sealed class Employee : Person
 
 ## 4. Design Patterns Used in Production
 
-### Thread-Safe Singleton Pattern
-The **Singleton** pattern guarantees a class has only one instance across the application domain and provides a single global access point.
-
-> **Important Interview Fix:** A naive `if (_instance == null) _instance = new Singleton();` check is **not thread-safe**—two threads entering simultaneously will create two instances. In modern C#, use **`Lazy<T>`** (thread-safe by default) or register the service as `AddSingleton<T>()` in the `.NET` DI container.
+### Singleton Pattern
+The **Singleton** pattern ensures a class has only one instance and provides a global point of access to it.
+*(In multi-threaded C# code, avoid an unsynchronized `if (_instance == null)` check—use `Lazy<T>` or `AddSingleton<T>()` in DI so two threads cannot create duplicate instances.)*
 
 ```csharp
-public sealed class AppCacheManager
+public sealed class Singleton
 {
-    // Thread-safe lazy initialization without manual lock boilerplate
-    private static readonly Lazy<AppCacheManager> _lazyInstance =
-        new(() => new AppCacheManager());
+    // Private constructor prevents instantiation from outside
+    private Singleton() { }
 
-    public static AppCacheManager Instance => _lazyInstance.Value;
+    // Thread-safe lazy initialization
+    private static readonly Lazy<Singleton> _lazy = new(() => new Singleton());
 
-    private AppCacheManager() { }
+    public static Singleton Instance => _lazy.Value;
 
-    public string GetRegionCode() => "ap-south-1";
+    public void ShowMessage() => Console.WriteLine("Singleton instance method called!");
 }
 ```
 
-### Enterprise Patterns Summary
+### Patterns I Have Used
+* **Repository Pattern** — to abstract data access logic and keep the application loosely coupled from Entity Framework / SQL.
+* **Unit of Work** — for managing transactions across multiple repositories in a single business operation.
+* **Dependency Injection (DI)** — heavily used in ASP.NET Core for loose coupling and testability.
+* **Factory Pattern** — when object creation becomes complex or depends on runtime conditions.
+* **Strategy Pattern** — for dynamically switching business logic, like payment processing or validation rules.
+* **Singleton Pattern** — for shared services like caching or configuration managers where only one instance is needed.
+* **Mediator / CQRS** — used in scalable APIs to separate read and write operations and reduce tight coupling between layers.
+* **Observer Pattern** — in event-driven scenarios using messaging systems or domain events.
+* **Adapter Pattern** — while integrating third-party banking APIs where external contracts differ from internal models.
+* **Builder Pattern** — for constructing complex request/response objects step by step.
 
-| Pattern | Core Purpose | Real-World Production Use Case |
-| :--- | :--- | :--- |
-| **Dependency Injection (DI)** | Inverts dependency creation for loose coupling and mocking | Standard ASP.NET Core service wiring (`IServiceCollection`) |
-| **Strategy** | Swaps interchangeable algorithms at runtime without `if/else` sprawl | Choosing `UpiPaymentStrategy`, `CardStrategy`, or `NetBankingStrategy` |
-| **Factory** | Encapsulates complex object creation based on runtime inputs | Resolving the right `IPaymentStrategy` by payment method code |
-| **Repository & Unit of Work** | Abstracts persistence and groups multi-entity saves into one transaction | Coordinating EF Core `DbContext` saves and domain outbox writes |
-| **Mediator / CQRS** | Decouples controllers from handlers and separates reads from writes | Request/handler pipelines (`MediatR`) with validation & logging behaviors |
-| **Observer (Events/Pub-Sub)** | Notifies multiple subscribers asynchronously when state changes | Publishing `OrderPlaced` events to notification and billing services |
-| **Adapter** | Translates an incompatible external contract into your internal interface | Wrapping third-party bank XML/SOAP SDKs behind `IBankGateway` |
-| **Builder** | Constructs complex immutable objects step by step | Building HTTP requests, query filters, or multi-step invoice PDFs |
+> In most enterprise applications, I focus more on applying **SOLID** principles and keeping the architecture maintainable rather than using patterns just for the sake of it.
 
 ```csharp
-// Strategy + Factory in 12 lines: avoids brittle switch blocks inside checkout controllers
-public interface IDiscountStrategy { decimal Apply(decimal total); }
-public sealed class VipDiscount : IDiscountStrategy { public decimal Apply(decimal total) => total * 0.85m; }
-public sealed class StandardDiscount : IDiscountStrategy { public decimal Apply(decimal total) => total * 0.95m; }
+// Strategy + Factory example: switch discount rule at runtime without if/else chains
+public interface IDiscountStrategy { decimal Apply(decimal amount); }
+public class VipDiscount : IDiscountStrategy { public decimal Apply(decimal amount) => amount * 0.85m; }
+public class RegularDiscount : IDiscountStrategy { public decimal Apply(decimal amount) => amount * 0.95m; }
 
 public static class DiscountFactory
 {
-    public static IDiscountStrategy Create(string tier) => tier switch
-    {
-        "VIP" => new VipDiscount(),
-        _ => new StandardDiscount()
-    };
+    public static IDiscountStrategy GetStrategy(string tier) =>
+        tier == "VIP" ? new VipDiscount() : new RegularDiscount();
 }
 ```
 
 ---
 
-## 5. Static Classes
+## 5. Static Class
 
-A **`static class`** in C# cannot be instantiated with `new` and cannot be inherited (sealed and abstract at the IL level). Every member inside a static class must also be `static`.
-* **When to use:** Pure, stateless utility helpers and **extension methods** (`Enumerable`, `Math`, string parsers).
-* **Caution:** Avoid storing mutable global state inside static fields in ASP.NET Core—it introduces race conditions across concurrent HTTP requests and prevents easy unit testing via mocking. Prefer DI-managed `Singleton` services when state or configuration is involved.
+A **static class** in C# is a class that cannot be instantiated or inherited, and it can contain only static members (methods, properties, fields). It is useful when you want to group utility methods that do not depend on object state, and for writing **extension methods**.
+* **No instances:** You cannot create an object of a static class using `new`.
+* **All members must be static:** Every member inside the class must be declared `static`.
+* **Cannot be inherited:** Static classes cannot be used as a base class.
+* **Memory efficiency:** Loaded once into memory by the CLR when first referenced.
 
 ```csharp
-public static class MoneyUtility
+public static class MathUtility
 {
-    // Extension method (requires a static class)
-    public static decimal ToRoundedInr(this decimal amount) =>
-        Math.Round(amount, 2, MidpointRounding.AwayFromZero);
-
-    public static decimal CalculateGst(decimal baseAmount, decimal gstPercent = 18m) =>
-        (baseAmount * gstPercent / 100m).ToRoundedInr();
+    public static int Add(int a, int b) => a + b;
+    public static int Multiply(int a, int b) => a * b;
 }
 
-// Direct invocation without instantiation:
-decimal tax = MoneyUtility.CalculateGst(1000m); // 180.00
+// Usage: call directly on the class name, no `new` needed
+int sum = MathUtility.Add(5, 3);
+int product = MathUtility.Multiply(4, 2);
 ```
 
 ---
 
-## 6. Object-Oriented Programming (OOP) Pillars
+## 6. OOP Concepts
 
-* **Classes & Objects:** A **class** is the blueprint (fields, properties, methods); an **object** is a concrete runtime instance created from that blueprint.
-* **Encapsulation:** Hiding internal state behind `private`/`protected` access modifiers and exposing safe public methods or validated properties so invariants cannot be corrupted.
-* **Inheritance:** Deriving a child class from a parent class (`class SavingsAccount : BankAccount`) to reuse shared behavior and model hierarchical specialization.
-* **Polymorphism:** Allowing one common interface or base reference to execute different concrete behaviors—via **compile-time** method overloading or **runtime** `virtual`/`override` dispatch.
-* **Abstraction:** Exposing essential operations while hiding implementation mechanics using `interface` contracts or `abstract` classes.
+Object-Oriented Programming (OOP) is a programming paradigm built around four core pillars plus classes and objects:
+* **Classes & Objects:** A class is the blueprint of an object, and an object is an instance of a class.
+* **Encapsulation:** Protecting internal details using access modifiers (`private`, `protected`, `public`) and exposing controlled methods or properties.
+* **Inheritance:** Reusing code from another class (`child : parent`).
+* **Polymorphism:** Same method name showing different behavior (compile-time method overloading or runtime `virtual`/`override`).
+* **Abstraction:** Hiding complexity and showing only relevant details, done using interfaces (which define contracts) or abstract classes.
 
 ```csharp
-public abstract class BankAccount
+public abstract class Account
 {
-    private decimal _balance; // Encapsulation: protected from arbitrary negative writes
-
+    private decimal _balance; // Encapsulation
     public decimal Balance => _balance;
 
-    protected void CreditInternal(decimal amount) => _balance += amount;
-
-    // Abstraction + Polymorphism: derived accounts define interest behavior
-    public abstract decimal CalculateMonthlyInterest();
+    protected void Deposit(decimal amount) => _balance += amount;
+    public abstract decimal GetInterest(); // Abstraction
 }
 
-public sealed class SavingsAccount : BankAccount
+public class SavingsAccount : Account // Inheritance
 {
-    public SavingsAccount(decimal openingDeposit) => CreditInternal(openingDeposit);
-
-    public override decimal CalculateMonthlyInterest() => Balance * 0.0035m;
+    public SavingsAccount(decimal initial) => Deposit(initial);
+    public override decimal GetInterest() => Balance * 0.04m; // Polymorphism
 }
 ```
 
@@ -237,24 +207,21 @@ public sealed class SavingsAccount : BankAccount
 
 ## 7. SOLID Principles
 
-| Letter | Principle | Core Rule | Practical Benefit |
-| :---: | :--- | :--- | :--- |
-| **S** | **Single Responsibility (SRP)** | A class should have one focused reason to change | Keeps business, persistence, and formatting decoupled |
-| **O** | **Open/Closed (OCP)** | Open for extension, closed for modifying tested existing code | Add new rules via interfaces instead of editing `if/else` chains |
-| **L** | **Liskov Substitution (LSP)** | Subtypes must honor parent contracts without surprising callers | Derived classes never throw `NotSupportedException` on base methods |
-| **I** | **Interface Segregation (ISP)** | Keep interfaces small and role-specific rather than bloated | Clients don't implement unused dummy methods |
-| **D** | **Dependency Inversion (DIP)** | High-level services depend on abstractions (`interface`), not concrete classes | Enables constructor injection and fast unit tests |
+* **S — Single Responsibility Principle (SRP):** A class should have only one reason to change (one focused job).
+* **O — Open/Closed Principle (OCP):** Classes should be open for extension, closed for modification.
+* **L — Liskov Substitution Principle (LSP):** A child class should be substitutable for its parent class without breaking expected behavior.
+* **I — Interface Segregation Principle (ISP):** Keep interfaces small and specific rather than forcing classes to implement unused methods.
+* **D — Dependency Inversion Principle (DIP):** High-level modules should depend on abstractions (`interface`), not concrete implementations.
 
 ```csharp
-// ISP + DIP example: focused interface injected into high-level service
-public interface IEmailSender
+// Dependency Inversion + Interface Segregation example
+public interface IEmailService
 {
-    Task SendAsync(string to, string subject, CancellationToken ct);
+    void Send(string to, string subject);
 }
 
-public sealed class WelcomeService(IEmailSender emailSender)
+public class NotificationManager(IEmailService emailService)
 {
-    public Task RegisterUserAsync(string email, CancellationToken ct) =>
-        emailSender.SendAsync(email, "Welcome aboard!", ct);
+    public void NotifyUser(string email) => emailService.Send(email, "Welcome!");
 }
 ```

@@ -1,153 +1,146 @@
 # 03. SQL Server, Statistics & Indexes
 
-> **Source Gist:** [`SQL 1`](https://gist.github.com/ubermachine/27ed98e121c17d342c908b4895e94023)  
-> **Scope:** Relational Databases & ADO.NET, Stored Procedure Tuning, SQL Server Statistics, CTEs, Stored Procedures, Data Normalization, and Clustered vs. Non-Clustered Indexes.
+> **Source Gist:** [`SQL 1`](https://gist.github.com/ubermachine/27ed98e121c17d342c908b4895e94023)
 
 ---
 
-## 1. Database Familiarity & ADO.NET
+## 1. Which Database Are You Familiar With?
+Microsoft **SQL Server (MSSQL)** for transactional backends (stored procedures, indexing, execution plans, isolation levels), along with relational querying across **PostgreSQL** and caching in **Redis**.
 
-### How to Frame Database & ADO.NET Experience
-In .NET backend interviews, emphasize both **ORMs (Entity Framework Core / Dapper)** for day-to-day productivity and **ADO.NET** (`Microsoft.Data.SqlClient`) for bulk loading (`SqlBulkCopy`), custom data readers, and lowest-overhead stored-procedure calls.
+---
+
+## 2. Have You Used ADO.NET?
+Yes—while day-to-day CRUD typically uses **EF Core** or **Dapper**, **ADO.NET** (`SqlConnection`, `SqlCommand`, `SqlDataReader`, `SqlBulkCopy`) gives direct low-overhead database access and bulk inserts with parameterized SQL.
 
 ```csharp
-// Clean, parameterized ADO.NET query (safe against SQL injection)
 await using var conn = new SqlConnection(connectionString);
 await conn.OpenAsync(ct);
 
 await using var cmd = new SqlCommand(
-    "SELECT CustomerId, FullName FROM dbo.Customers WHERE City = @City;", conn);
-cmd.Parameters.Add("@City", SqlDbType.NVarChar, 50).Value = city;
+    "SELECT CustomerID, Name, City FROM dbo.Customers WHERE City = @City;", conn);
+cmd.Parameters.Add("@City", SqlDbType.VarChar, 50).Value = city;
 
 await using var reader = await cmd.ExecuteReaderAsync(ct);
 while (await reader.ReadAsync(ct))
 {
-    Console.WriteLine($"{reader.GetInt32(0)}: {reader.GetString(1)}");
+    Console.WriteLine($"{reader.GetInt32(0)} - {reader.GetString(1)}");
 }
 ```
 
 ---
 
-## 2. How to Optimize a Stored Procedure
-
-When an existing stored procedure runs slowly, follow a systematic checklist rather than guessing:
-1. **Measure first:** Enable `SET STATISTICS IO, TIME ON` and inspect the **Actual Execution Plan** (look for high logical reads, Table Scans, Key Lookups, or TempDB spills).
-2. **Add covering indexes:** Support `WHERE`, `JOIN`, and `ORDER BY` columns and move `SELECT` columns into `INCLUDE (...)`.
-3. **Keep predicates SARGable:** Rewrite `WHERE YEAR(CreatedDate) = 2026` as `CreatedDate >= '2026-01-01' AND CreatedDate < '2027-01-01'` so SQL Server uses an **Index Seek**.
-4. **Maintain statistics & address parameter sniffing:** Update stale stats (`UPDATE STATISTICS`) or mitigate skewed plan reuse (`OPTIMIZE FOR UNKNOWN`, Query Store plan forcing).
-5. **Minimize row/network churn:** Add `SET NOCOUNT ON`, select only required columns (never `SELECT *`), and avoid row-by-row cursors or scalar UDFs in large queries.
+## 3. How Do You Optimize a Stored Procedure?
+* Create proper **indexes** (especially covering indexes with `INCLUDE`) on `WHERE`, `JOIN`, and `ORDER BY` columns.
+* Keep **statistics** up to date so the query optimizer estimates row counts accurately.
+* Inspect the **Actual Execution Plan** and `SET STATISTICS IO, TIME ON` to fix table scans, key lookups, or non-SARGable filters (like `YEAR(CreatedDate) = 2026`).
+* Add `SET NOCOUNT ON` and handle parameter sniffing when input skew causes bad cached plans.
 
 ---
 
-## 3. Statistics in SQL Server
+## 4. What Are Statistics in a Table?
+In **Microsoft SQL Server (MSSQL)**, **statistics** summarize and analyze the distribution of data stored in tables and indexes. They help the query optimizer estimate how many rows a query will return so it can pick the best execution plan.
 
-**Statistics** are lightweight metadata objects stored by SQL Server summarizing value distribution in table or index columns. The **Query Optimizer** relies on them to estimate **cardinality** (how many rows a predicate will match) so it picks the cheapest execution plan (Index Seek vs. Scan, Nested Loops vs. Hash Match).
+### 1. Table Statistics
+Metadata SQL Server maintains about data distribution in a table:
+* **Row Count:** The total number of rows in the table.
+* **Column Statistics:** Distribution of values in a column (histogram, density, and selectivity).
 
-### Three Types of Metrics & Statistics You Mention in Interviews
+### 2. Index Statistics
+Statistics tied to table indexes that help SQL Server decide whether to use an index:
+* **Index Depth:** Number of B-tree levels in the index.
+* **Index Size:** Size of the index in 8 KB pages.
+* **Index Usage:** How often the index is used (seek/scan/lookup counts in DMVs).
 
-1. **Table & Column Statistics:**
-   * **Row / Page Count:** Total rows and 8 KB pages currently occupying the table.
-   * **Histogram (max 200 steps) & Density Vector:** Distribution of distinct values and frequency skew—how the optimizer detects rare vs. common values.
-2. **Index Statistics:**
-   * Automatically created alongside every index to track key selectivity, B-tree depth, and index size in pages.
-3. **Query Execution Runtime Metrics:**
-   * **Logical Reads:** 8 KB pages read from the in-memory Buffer Pool (best indicator of query cost).
-   * **Physical Reads:** Pages fetched from disk when missing from cache.
-   * **CPU Time vs. Elapsed Time:** Pure processor work vs. wall-clock time including blocking/I/O waits.
+### 3. Query Execution Statistics
+Runtime metrics used to measure query performance and find bottlenecks:
+* **Execution Time:** Total wall-clock time taken by the query.
+* **Logical Reads:** Number of 8 KB pages read from memory (Buffer Pool).
+* **Physical Reads:** Number of pages read from disk.
+* **CPU Time:** CPU time spent executing the query.
 
 ```sql
--- Inspect histogram & density for an index/column statistic
-DBCC SHOW_STATISTICS ('dbo.Orders', 'IX_Orders_Status');
+-- Check histogram & column statistics
+DBCC SHOW_STATISTICS ('dbo.Customers', 'IX_Customers_City');
 
--- Measure real logical reads and CPU time for a query
+-- View Logical Reads, Physical Reads, and CPU Time for a query
 SET STATISTICS IO, TIME ON;
-EXEC dbo.GetCustomersByCity @City = N'Bengaluru';
+EXEC dbo.GetCustomersByCity @City = 'Pune';
 SET STATISTICS IO, TIME OFF;
 ```
 
 ---
 
-## 4. Common Table Expressions (CTEs)
-
-A **CTE (Common Table Expression)** is a temporary named result set scoped strictly to the single `SELECT`, `INSERT`, `UPDATE`, `DELETE`, or `MERGE` statement immediately following it. CTEs improve readability, enable multi-step transformations without temp tables, and support **recursive hierarchies**.
+## 5. What is a CTE?
+A **CTE (Common Table Expression)** in SQL is a temporary named result set that you can reference within a `SELECT`, `INSERT`, `UPDATE`, `DELETE`, or `MERGE` statement. CTEs are useful for simplifying complex queries, improving readability, and breaking large queries into smaller parts.
 
 ```sql
--- Practical CTE example: rank top 2 latest orders per customer cleanly
-WITH RankedOrders AS (
-    SELECT
-        OrderId,
-        CustomerId,
-        OrderDate,
-        TotalAmount,
-        ROW_NUMBER() OVER (PARTITION BY CustomerId ORDER BY OrderDate DESC) AS RowNum
-    FROM dbo.Orders
-    WHERE Status = 'COMPLETED'
+WITH cte_name AS (
+    -- CTE query definition
+    SELECT CustomerID, Name, City
+    FROM dbo.Customers
+    WHERE City = 'Bengaluru'
 )
-SELECT OrderId, CustomerId, OrderDate, TotalAmount
-FROM RankedOrders
-WHERE RowNum <= 2;
+-- Main query that uses the CTE
+SELECT *
+FROM cte_name;
 ```
 
 ---
 
-## 5. Stored Procedures
-
-A **Stored Procedure** is a named, reusable T-SQL module stored inside the database whose compiled execution plan is cached after first execution. Stored procedures accept input/output parameters, encapsulate transactional logic, enforce tighter execute-only security permissions, and reduce SQL roundtrips.
+## 6. What is a Stored Procedure & Example
+A **stored procedure** is a precompiled collection of T-SQL statements saved in the database. It can accept input/output parameters, perform operations, and return results—helping encapsulate logic, improve performance via plan reuse, and promote code reuse.
 
 ```sql
 CREATE OR ALTER PROCEDURE dbo.GetCustomersByCity
-    @City NVARCHAR(50)
+    @City VARCHAR(50)
 AS
 BEGIN
-    SET NOCOUNT ON; -- Prevents extra "N rows affected" TDS packets
+    SET NOCOUNT ON;
 
     SELECT
-        CustomerId,
-        FullName,
+        CustomerID,
+        Name,
         City
     FROM dbo.Customers
     WHERE City = @City;
 END;
 GO
 
-EXEC dbo.GetCustomersByCity @City = N'Pune';
+EXEC dbo.GetCustomersByCity @City = 'Mumbai';
 ```
 
 ---
 
-## 6. Data Normalization
-
-**Data Normalization** structures relational tables to eliminate redundant storage and prevent insert, update, and delete anomalies.
-
-| Normal Form | Rule Summary | Practical Example Fix |
-| :--- | :--- | :--- |
-| **1NF** | Atomic column values; no repeating comma-separated lists | Split `PhoneNumbers = "981..., 982..."` into a `CustomerPhones` child table |
-| **2NF** | In 1NF + no partial dependency on part of a composite key | Move `ProductName` out of `OrderItems(OrderId, ProductId)` into `Products(ProductId)` |
-| **3NF** | In 2NF + no transitive dependency between non-key columns | Store `DepartmentName` in `Departments`, not repeated on every `Employee` row |
-| **BCNF** | Every determinant is a candidate key (strict 3NF) | Eliminates remaining overlapping candidate-key anomalies |
-| **4NF / 5NF** | Removes independent multi-valued & join dependencies | Mostly relevant in specialized many-to-many warehouse schemas |
-
-> **Senior Trade-off:** OLTP systems generally target **3NF** for write integrity; analytics/reporting views may selectively **denormalize** (e.g., caching `OrderItemCount` or historical `UnitPrice` on `OrderItems`) to avoid expensive multi-table joins on hot reads.
+## 7. What is Data Normalization?
+**Data normalization** is the process of organizing data in tables to reduce redundancy and improve data integrity. It involves applying normal forms:
+* **1NF:** Atomic values in every column (no comma-separated lists).
+* **2NF:** In 1NF, and non-key columns depend on the whole primary key.
+* **3NF:** In 2NF, and non-key columns depend only on the key (no transitive dependencies).
+* **BCNF / 4NF / 5NF:** Stricter forms removing overlapping candidate-key, multi-valued, and join dependencies.
 
 ---
 
-## 7. Clustered vs. Non-Clustered Indexes
+## 8. Difference Between Clustered and Non-Clustered Index
 
-| Feature | Clustered Index | Non-Clustered Index |
-| :--- | :--- | :--- |
-| **Count per Table** | **Maximum 1** | **Up to 999** per table |
-| **Leaf Level Storage** | **The actual table data rows**, sorted by clustered key | **Sorted index keys + Row Locator** (Clustered Key or Heap RID) |
-| **Storage Overhead** | Zero extra copy (the clustered index *is* the table) | Separate B-tree structure consuming additional disk & Buffer Pool pages |
-| **Best Workload** | Range scans (`BETWEEN`, `>=`) and sequential primary key lookups (`BIGINT IDENTITY`) | Point lookups on non-PK columns (`Email`, `Status`, `CustomerId`) |
-| **Primary Key Default** | Creating a `PRIMARY KEY` makes it Clustered **only if the table does not already have a clustered index** | Must be used if the clustered slot is already assigned elsewhere |
+### Clustered Index
+* **Only one** clustered index per table.
+* **The clustered index is the table:** the actual data rows are stored at the leaf level in the order of the index key.
+* **Fast for range queries** because data is physically sorted on disk.
+* Created automatically when you add a `PRIMARY KEY` *(unless the table already has a clustered index)*.
+* **No extra storage copy** because the leaf level holds the table itself.
+
+### Non-Clustered Index
+* A table can have **multiple** non-clustered indexes (up to 999 in SQL Server).
+* Stored in a **separate structure** from the data rows, containing sorted index keys plus a pointer (Clustered Key or Heap RID) back to the row.
+* Consumes additional disk and memory space, and can cause a **Key Lookup** if `SELECT` columns are not included via `INCLUDE (...)`.
 
 ```sql
--- 1. Clustered Index on monotonic ID (physically sorts the table by OrderId)
-CREATE CLUSTERED INDEX CX_Orders_OrderId
-ON dbo.Orders (OrderId);
+-- Clustered Index on primary/sequential ID
+CREATE CLUSTERED INDEX CX_Customers_CustomerID
+ON dbo.Customers (CustomerID);
 
--- 2. Covering Non-Clustered Index: avoids expensive Key Lookups back to the base table
-CREATE NONCLUSTERED INDEX IX_Orders_CustomerId_Status
-ON dbo.Orders (CustomerId, Status)
-INCLUDE (OrderDate, TotalAmount);
+-- Non-Clustered Covering Index for fast City lookups
+CREATE NONCLUSTERED INDEX IX_Customers_City
+ON dbo.Customers (City)
+INCLUDE (Name);
 ```
