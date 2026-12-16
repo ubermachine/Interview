@@ -20,7 +20,7 @@
 ## ⚡ 60-Second Rapid Recall (Before Entering the Interview)
 
 ### Backend & C#
-* **Abstract Class vs. Interface:** Use an **abstract class** for shared state, fields, and an *"is-a"* hierarchy; use an **interface** for capabilities and contracts (*"can-do"*). Since **C# 8 (.NET Core 3.0+)**, interfaces support default method implementations—though they still cannot hold instance fields.
+* **Abstract Class vs. Interface:** **Abstract class = one family parent** (share fields/code in an *"is-a"* hierarchy); **Interface = multiple skill badges** (a checklist of capabilities a class *"can-do"*). Since **C# 8 (.NET Core 3.0+)**, interfaces allow default methods, but still no instance fields.
 * **Delegates:** `Action` returns `void` (0–16 inputs); `Func` returns a value (last generic type argument is the return type); `Predicate<T>` takes one `T` and returns `bool` (use `Func<T1, T2, bool>` for multiple inputs).
 * **Dependency Injection:** Always prefer **Constructor Injection** so required dependencies are explicit and immutable (`private readonly`). Avoid Property Injection unless a dependency is genuinely optional.
 * **Singleton Pattern:** Never use an unsynchronized `if (_instance == null)` check in multithreaded C# code—use `Lazy<T>` (thread-safe by default) or let the `.NET` DI container manage `AddSingleton<T>()`.

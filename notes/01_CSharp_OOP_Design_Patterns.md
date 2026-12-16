@@ -7,13 +7,18 @@
 
 ## 1. Abstract Class vs. Interface
 
-### Abstract Class
-An **abstract class** cannot be instantiated directly with `new`. It acts as a shared base blueprint containing both `abstract` members (implemented by derived classes) and concrete methods, plus instance fields and constructors.
-* **When to use:** Related classes share common state, helper logic, and an **"is-a"** relationship (e.g., `CreditCardProcessor` *is a* `PaymentProcessor`).
+### In Plain Words (How to Say & Remember It)
+* **Abstract Class:** A shared parent class you cannot create with `new`. Use it when child classes share **fields, constructors, or common helper code** (*"is-a"* — `UpiProcessor` **is a** `PaymentProcessor`).
+* **Interface:** A simple checklist of methods/properties a class agrees to provide (*"can-do"* — `UpiProcessor` **can** send receipts). A class can inherit **only one** base class, but it can implement **multiple** interfaces.
+* **Memory Hook:** **Abstract class = your family parent** (only one, shares DNA/fields). **Interface = skill badges** (a person can hold many badges like *CanDrive*, *CanSwim*).
+* **Modern C# Note:** Starting with **C# 8 (.NET Core 3.0+)**, interfaces support **default method implementations** so library authors can add new methods without breaking existing callers—but interfaces still cannot hold instance fields or constructors.
 
-### Interface
-An **interface** is a behavioral contract defining what a class can do (**"can-do"** relationship). A class can implement multiple interfaces but inherit only one base class.
-* **Modern C# Note:** Starting with **C# 8 (.NET Core 3.0+)**, interfaces support **default method implementations** so library authors can extend contracts without breaking existing callers. Unlike abstract classes, interfaces still cannot declare instance fields or constructors.
+| Feature | Abstract Class | Interface |
+| :--- | :--- | :--- |
+| **Instantiate with `new`?** | No | No |
+| **Multiple per class?** | **No** (single inheritance only) | **Yes** (implement many) |
+| **Instance fields & constructor?** | **Yes** | **No** |
+| **Best for** | Shared base state & *"is-a"* family | Capabilities & loose coupling (*"can-do"*) |
 
 ```csharp
 public interface INotifiable
