@@ -104,12 +104,12 @@ builder.Services.AddSingleton<IMemoryCache, MemoryCache>(); // One instance for 
 
 ## Part C: Multicast Delegates, Events & Exception Handling
 
-* **Why Delegates Are Type-Safe:** The compiler enforces that any assigned method matches the exact parameter types and return type of the delegate.
+* **What is a Multicast Delegate?** A delegate instance whose invocation list holds references to **multiple** methods (`+=` to add, `-=` to remove), calling them sequentially when invoked. If it returns a value, only the **last** method's return value is kept.
+* **What is an Event in C#?** A `event` is an encapsulated wrapper around a multicast delegate that restricts external callers to subscribing (`+=`) and unsubscribing (`-=`) only—preventing outside code from invoking it directly or wiping subscribers with `= null`. *"Every event uses a multicast delegate internally, but not every multicast delegate is an event."*
+  * **Memory trick:** Multicast delegate = *open microphone* (anyone holding it can speak or drop it); Event = *radio station* (anyone can tune in, only the station broadcasts).
+* **Why Are Delegates Type-Safe?** The C# compiler checks at compile time that every assigned method matches the exact parameter types and return type of the delegate signature.
 * **Quick Memory Hook:** `Action` → *Do something* (`void`) · `Func` → *Do something and return a value* · `Predicate` → *Answer a yes/no question* (`bool`) · Custom Delegate → *Named reusable signature*.
-* **Multicast Delegates vs. Events:**
-  * A **multicast delegate** (`+=`, `-=`) invokes all subscribed methods in order. If it returns a value, only the **last** method's return value is returned.
-  * **Memory trick:** Multicast delegate = *open microphone* (anyone with the reference can invoke it or set `= null`); Event = *radio station* (external code can only `+=` / `-=`, and only the declaring class can invoke it). *"Every event uses a multicast delegate internally, but not every multicast delegate is an event."*
-* **If One Handler Throws in a Multicast Delegate:** Invocation stops at the throwing handler and later subscribers never run. Iterate `GetInvocationList()` with `try/catch` to isolate failures:
+* **What Happens if One Method in a Multicast Delegate Throws?** Execution stops at the throwing subscriber and remaining methods do not run. Iterate `GetInvocationList()` inside a `try/catch` to isolate failures:
 
 ```csharp
 // Raw multicast delegate vs. encapsulated event
@@ -148,14 +148,13 @@ pub.PlaceOrder();
 ## Part D: ASP.NET Core DI Lifetimes, Pipeline, Middleware, Filters & Web API
 
 ### 1. DI Lifetimes & IIS / App Pool / Worker Threads
-| Lifetime | Scope | Common Pitfall & Hosting Behavior |
-| :--- | :--- | :--- |
-| **`Transient`** | New instance every time requested | Avoid for heavy stateful services |
-| **`Scoped`** | Once per HTTP request (e.g., `DbContext`, scoped `ILogger`) | **Never inject into a `Singleton`** (captive dependency leaks request state across requests) |
-| **`Singleton`** | Once for the entire app / IIS App Pool lifetime | Must be thread-safe; cleared if IIS App Pool (`w3wp.exe`) recycles |
-
-* **Worker Threads vs. Scoped Services:** Even though IIS/Kestrel reuses ThreadPool worker threads across different HTTP requests, ASP.NET Core creates and disposes a fresh DI scope **per HTTP request** (both IIS In-Process in `w3wp.exe` and Out-Of-Process/Kestrel).
-* **Scoped Logger Reasoning:** A scoped logger isolates request context per HTTP request without the allocation overhead of creating a new logger on every injection (`Transient`) or mixing cross-request state (`Singleton`).
+* **What are Service Lifetimes in ASP.NET Core DI?** Rules that control how long the DI container keeps a registered object alive:
+  * **`Transient`:** Creates a **new instance every time** the service is requested (best for lightweight, stateless helpers).
+  * **`Scoped`:** Creates **one instance per HTTP request / DI scope** (ideal for `DbContext` and request-scoped `ILogger`, then disposed when the request ends).
+  * **`Singleton`:** Creates **one shared instance for the entire application / IIS App Pool lifetime** (must be thread-safe; cleared when IIS App Pool `w3wp.exe` recycles).
+* **What is a Captive Dependency?** Injecting a shorter-lived `Scoped` service (like `DbContext`) into a `Singleton`—trapping the scoped instance for the app lifetime and causing concurrency/stale-state bugs.
+* **How Does `Scoped` Work with IIS, App Pools & Worker Threads?** Even though IIS (`w3wp.exe`) and Kestrel reuse ThreadPool worker threads across different HTTP requests, ASP.NET Core creates and disposes a separate DI scope **per HTTP request**—so each request gets its own isolated `Scoped` instances regardless of thread reuse.
+* **Why Use a Scoped Logger?** A scoped logger isolates request context per HTTP request without the per-call overhead of `Transient` or the cross-request state mixing of `Singleton`.
 
 ```csharp
 // Registering scoped service & using ILogger<T>
@@ -172,9 +171,12 @@ public class OrderService(ILogger<OrderService> logger, IOrderRepository repo)
 ```
 
 ### 2. Request Delegates & Middleware (`app.Use` vs. `app.Run`)
-* **`app.Use(async (context, next) => ...)`:** Chainable middleware—runs pre-processing, calls `await next()`, then runs post-processing.
-* **`app.Run(async context => ...)`:** **Terminal** middleware—ends the pipeline; anything registered after it never runs.
-* **`app.UseStaticFiles()`:** Serves static assets from `wwwroot`.
+* **What is Middleware?** Software components assembled into an ASP.NET Core HTTP pipeline that inspect, handle, or short-circuit incoming requests and outgoing responses in sequence.
+* **What is a Request Delegate?** A function (`RequestDelegate`, taking `HttpContext` and returning `Task`) that processes an HTTP request in the pipeline.
+* **`app.Use` vs. `app.Run` vs. `app.UseStaticFiles`:**
+  * **`app.Use(async (context, next) => ...)`:** Chainable middleware—runs pre-processing, calls `await next()`, then runs post-processing.
+  * **`app.Run(async context => ...)`:** **Terminal** middleware—ends the pipeline; anything registered after it never runs.
+  * **`app.UseStaticFiles()`:** Built-in middleware that serves static files (`.css`, `.js`, images) from `wwwroot`.
 * **Custom Middleware Class:** Accepts `RequestDelegate next` in its constructor, defines `InvokeAsync(HttpContext context)`, and is typically exposed via an `IApplicationBuilder` extension method.
 
 ```csharp
@@ -201,13 +203,15 @@ app.Use(async (ctx, next) => { await next(); }); // Chainable
 app.Run(async ctx => await ctx.Response.WriteAsync("Terminal response")); // Ends pipeline
 ```
 
-### 3. ASP.NET Core Filter Execution Order
+### 3. ASP.NET Core Filters & Execution Order
+* **What are Filters in ASP.NET Core?** Hooks in the MVC / API action invocation pipeline that run cross-cutting logic (authorization, caching, validation, error handling, response formatting) before or after a controller action—applied globally, per controller, or per action.
+
 1. **Middleware** (incoming)
-2. **Authorization Filter** (`IAuthorizationFilter` — blocks unauthorized requests early, e.g., `[Authorize]`)
-3. **Resource Filter** (`IResourceFilter` — runs before/after model binding & action, great for response caching/short-circuiting)
-4. **Action Filter** (`IActionFilter` — runs before/after controller action for validation/logging)
+2. **Authorization Filter** (`IAuthorizationFilter` — checks if the user is authorized before anything else runs, e.g., `[Authorize]`)
+3. **Resource Filter** (`IResourceFilter` — runs before/after model binding & action, ideal for caching or short-circuiting)
+4. **Action Filter** (`IActionFilter` — runs immediately before/after the controller action method for logging or model validation)
 5. **Controller Action** *(unhandled exceptions go to **Exception Filter** `IExceptionFilter`)*
-6. **Result Filter** (`IResultFilter` — runs before/after action result execution)
+6. **Result Filter** (`IResultFilter` — runs before/after the action result executes to inspect or modify the response)
 7. **Middleware** (outgoing response)
 
 ```csharp
@@ -245,16 +249,16 @@ public class CustomExceptionFilter : IExceptionFilter
 builder.Services.AddControllers(o => o.Filters.Add<CustomExceptionFilter>());
 ```
 
-### 4. Configuration, Caching, Logging, Auth & HTTP Verbs
-* **Configuration & State:** Store settings in `appsettings.json`, environment variables, database (dynamic config), or Azure Key Vault (secrets). In web apps, manage state via cookies, query strings, distributed/session state, or stateless tokens (classic MVC also has `ViewBag` [dynamic] and `ViewData` [dictionary]).
-* **In-Memory Caching (`IMemoryCache`):** Check `_cache.TryGetValue(key, out value)` before hitting the DB/API and set expiration.
-* **Structured Logging (`Serilog`):** Write daily rolling logs to file/console/SQL and flush on shutdown.
-* **JWT Structure:** `Header.Payload.Signature` (Base64Url-encoded algorithm/type + claims + HMAC/RSA signature) validated by `JwtBearer`.
-* **HTTP Verbs & Status Codes:**
-  * `POST` creates a new resource (non-idempotent); `PUT` replaces an existing resource (idempotent); `PATCH` applies a partial update.
-  * Common codes: `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `500 Internal Server Error`.
-* **.NET Framework vs. .NET Core / .NET 8+:** .NET Core+ is cross-platform (Linux/macOS/Windows), open-source, modular, and uses `Program.cs` (`WebApplication` Generic Host) instead of Windows-only .NET Framework / legacy `Startup.cs` + `RouteConfig.cs`.
-* **ORM & `DbContext`:** EF Core (`DbContext` + Code-First Migrations) vs. Dapper (lightweight micro-ORM) vs. ADO.NET (`SqlConnection` / `SqlDataAdapter`).
+### 4. Configuration, Caching, Logging, Auth, HTTP Verbs & ORM
+* **Where Do We Store Configuration & State?** Store app settings in `appsettings.json`, environment variables (sensitive data), database (dynamic settings), or **Azure Key Vault** (secrets). Manage web user/request state via cookies, query strings, distributed/session state, or stateless tokens (classic MVC also offers `ViewBag` [dynamic] and `ViewData` [dictionary]).
+* **What is `IMemoryCache`?** ASP.NET Core's built-in in-process key-value cache (`AddMemoryCache()`) that stores frequently read data in server RAM with absolute or sliding expiration to reduce DB/API calls.
+* **What is Structured Logging (`Serilog`)?** Logging events as structured key-value properties (e.g., `{OrderId}`) rather than plain text strings so sinks like Console, rolling `File`, JSON, or SQL Server can filter and query them cleanly.
+* **What is a JWT (JSON Web Token)?** A compact, self-contained stateless auth token formatted as **`Header.Payload.Signature`** (algorithm/type + user claims + cryptographic signature) validated by `JwtBearer` middleware.
+* **What is `POST` vs. `PUT` vs. `PATCH` & Common Status Codes?**
+  * **`POST`** creates a new resource (non-idempotent); **`PUT`** replaces an existing resource completely (idempotent); **`PATCH`** applies a partial update to specific fields.
+  * Common HTTP codes: `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `500 Internal Server Error`.
+* **.NET Framework vs. .NET Core / .NET 8+:** **.NET Framework** is Windows-only and legacy; **.NET Core / .NET 8+** is cross-platform (Windows/Linux/macOS), open-source, modular, faster, and uses `Program.cs` (`WebApplication` Generic Host) instead of legacy `Startup.cs` + `RouteConfig.cs`.
+* **What is an ORM & `DbContext`?** An **ORM (Object-Relational Mapper)** maps database tables to C# classes so you query with objects/LINQ instead of raw SQL (**EF Core**, **Dapper** micro-ORM, vs. low-level **ADO.NET**). **`DbContext`** is EF Core's session/unit-of-work class that queries data via LINQ, tracks entity changes, and saves updates.
 
 ```csharp
 // IMemoryCache example

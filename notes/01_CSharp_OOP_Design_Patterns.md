@@ -230,9 +230,9 @@ public class NotificationManager(IEmailService emailService)
 
 ## 8. Value Types, Reference Types, Boxing & Unboxing
 
-* **Value Types (`int`, `struct`, `enum`, `bool`):** Store the actual data directly (typically on the stack or inline inside a containing object) and copy by value on assignment.
-* **Reference Types (`class`, `string`, `interface`, arrays):** Stored on the managed heap; variables hold a reference (pointer) to the object.
-* **Boxing & Unboxing:** Boxing wraps a value type inside an `object` on the heap (extra allocation + GC pressure). Unboxing extracts the value type back via explicit cast and throws `InvalidCastException` if the exact underlying type does not match.
+* **What is a Value Type?** A type (`int`, `double`, `bool`, `struct`, `enum`) that stores its actual data directly (typically on the stack or inline inside an object) and copies the value on assignment.
+* **What is a Reference Type?** A type (`class`, `string`, `interface`, arrays) allocated on the managed heap where the variable holds a reference (memory pointer) to the object.
+* **What is Boxing and Unboxing?** **Boxing** is converting a value type into an `object` (or interface) by wrapping it on the managed heap—causing extra memory allocation and GC pressure. **Unboxing** is extracting the original value type back via an explicit cast (and throws `InvalidCastException` if the exact underlying type does not match).
 
 ```csharp
 int myInt = 42;
@@ -245,14 +245,14 @@ int unboxed = (int)boxed;  // Unboxing (must match original type)
 
 ## 9. `sealed`, `readonly` vs. `const`, Static Members, Extension Methods & Method Hiding
 
-* **`sealed`:** Prevents a class from being inherited (`sealed class MyClass`) or prevents a derived `override` method from being overridden further.
-* **`const` vs. `readonly`:**
-  * `const`: Compile-time constant, implicitly `static`, must be initialized at declaration with a compile-time expression.
-  * `readonly`: Runtime constant, assignable **at declaration** or **inside a constructor**.
-* **Static Members in Non-Static Classes & Private Constructors:** A non-static class can still declare `static` fields/methods (e.g., an instance counter or factory). A `private` constructor blocks external `new` instantiation.
-* **Extension Methods:** Static methods inside a `static` class using `this` on the first parameter to add behavior to an existing type without modifying its source.
-* **Method Hiding (`new` keyword) vs. Overriding (`virtual`/`override`):** Overriding participates in runtime polymorphism; `new` hides the base method only when called through the derived reference (calling through a base reference still runs the base method).
-* **Explicit Interface Implementation:** Resolves method-name collisions when a class implements multiple interfaces with matching signatures.
+* **What is `sealed`?** A keyword that prevents a class from being inherited (`sealed class`) or stops a derived `override` method from being overridden further.
+* **What is `const` vs. `readonly`?**
+  * **`const`** is a compile-time constant (implicitly `static`) whose value must be known at compile time.
+  * **`readonly`** is a runtime constant whose value can be assigned **at declaration** or **inside a constructor** and cannot change afterward.
+* **What is a Private Constructor & Static Members in a Non-Static Class?** A non-static class can still contain `static` fields/methods shared across all instances. A **`private` constructor** restricts instantiation to inside the class itself, commonly used for Singletons or static factory methods.
+* **What is an Extension Method?** A `static` method inside a `static` class that uses `this` on its first parameter to add new methods to an existing type without modifying its source code.
+* **What is Method Hiding (`new`) vs. Overriding (`virtual`/`override`)?** **Method overriding** replaces a base `virtual` method at runtime (polymorphism). **Method hiding** defines a same-named method in the derived class with `new`, so calling through a base reference still runs the base method.
+* **What is Explicit Interface Implementation?** Defining an interface member prefixed with its interface name (`void IPrinter.Print()`) to resolve naming conflicts when a class implements multiple interfaces.
 
 ```csharp
 // 1. sealed class & sealed override
@@ -331,13 +331,12 @@ var mfd = new MultiFunctionDevice();
 
 ## 10. CLR Compilation, Garbage Collection, Finalizers & `IDisposable`
 
-* **Execution Pipeline:** C# Source (`.cs`) → **Roslyn Compiler** → **IL (Intermediate Language)** in `.dll`/`.exe` → **CLR + JIT Compiler** → Native Machine Code executed on CPU.
-* **Garbage Collector (GC):** Automatically reclaims unused **managed** heap memory (mark-and-sweep across Generations 0, 1, and 2). Avoid calling `GC.Collect()` manually in normal application code.
-* **`IDisposable` & `Dispose()` vs. Finalizer (`~ClassName()`):**
-  * GC does **not** know how to close unmanaged resources (file handles, DB connections, sockets, GDI handles, streams).
-  * `IDisposable` + `using` deterministically calls `Dispose()` immediately when exiting scope (compiled as `try { ... } finally { obj.Dispose(); }`).
-  * A **Finalizer** (`~Demo()`) is a fallback invoked non-deterministically by the GC—never called directly.
-* **Common Causes of Memory Leaks in C#:** Unsubscribed event handlers (`+=` without `-=`), static collections growing indefinitely, undisposed `IDisposable` objects, active `Timer`s, and unbounded in-memory caches.
+* **What is the CLR & How Does C# Compile?** The **CLR (Common Language Runtime)** is .NET's managed execution engine (handling memory, type safety, exceptions, threads, and JIT compilation). **Pipeline:** C# Source (`.cs`) → **Roslyn Compiler** → **IL (Intermediate Language)** in `.dll`/`.exe` → **CLR + JIT Compiler** → Native Machine Code executed by the CPU.
+* **What is Garbage Collection (GC)?** The CLR's automatic memory manager that frees unused **managed** heap objects using mark-and-sweep across Generations 0, 1, and 2 (avoid calling `GC.Collect()` manually).
+* **What is `IDisposable` & `Dispose()` vs. a Finalizer (`~ClassName()`)?**
+  * **`IDisposable`** is a contract (`Dispose()`) for deterministically releasing **unmanaged resources** (file handles, DB connections, sockets, streams) that the GC does not track; `using` calls `Dispose()` automatically via `try/finally`.
+  * A **Finalizer** (`~ClassName()`) is a destructor-like safety net invoked non-deterministically by the GC if `Dispose()` was forgotten—you never call it directly.
+* **What Causes Memory Leaks in C#?** Holding unintended references so the GC cannot collect objects—most commonly unsubscribed events (`+=` without `-=`), growing `static` collections, undisposed `IDisposable` objects, active `Timer`s, and unbounded caches.
 
 ```csharp
 public class FileLogger(string path) : IDisposable
@@ -369,16 +368,18 @@ using (var logger = new FileLogger("app.log"))
 
 ## 11. Parameter Modifiers (`ref`, `out`, `in`), `StringBuilder` & `Span<T>`
 
-| Modifier | Caller Must Initialize? | Inside Method | Typical Use |
-| :--- | :--- | :--- | :--- |
-| **`ref`** | Yes | Can read and modify | In-place mutation of caller's variable |
-| **`out`** | No | **Must** assign before returning | Returning extra values (e.g., `int.TryParse`) |
-| **`in`** | Yes | **Read-only** reference | Passing large `struct`s without copying |
+`ref`, `out`, and `in` pass arguments **by reference** instead of copying values:
 
-* **`string` vs. `StringBuilder` vs. `Span<char>`:**
-  * `string` is immutable (repeated concatenation allocates new strings).
-  * `StringBuilder` is mutable and avoids intermediate allocations in loops.
-  * `Span<T>` / `ReadOnlySpan<char>` is a stack-only view for zero-heap-allocation slicing and parsing.
+| Modifier | Definition & Rules | Caller Must Initialize? | Inside Method |
+| :--- | :--- | :--- | :--- |
+| **`ref`** | Passes a variable by reference so the method can both read and modify the caller's variable | Yes | Can read and modify |
+| **`out`** | Passes a variable by reference specifically to return a value through a parameter (e.g., `int.TryParse`) | No | **Must** assign before returning |
+| **`in`** | *"Pass by reference, but promise not to modify it"* — read-only reference for large `struct`s | Yes | Read-only |
+
+* **What is `string` vs. `StringBuilder` vs. `Span<T>`?**
+  * **`string`** is an **immutable** reference type—every modification allocates a new string object on the heap.
+  * **`StringBuilder`** is a **mutable** character buffer designed for repeated string concatenation without creating intermediate string objects.
+  * **`Span<T>`** is a **stack-only** (`ref struct`) memory-safe window over contiguous memory (arrays, `stackalloc`, or strings via `ReadOnlySpan<char>`) that allows fast slicing and parsing with **zero heap allocation**.
 
 ```csharp
 void DoubleRef(ref int x) => x *= 2;
@@ -403,14 +404,12 @@ ReadOnlySpan<char> slice = "Order-2026-001".AsSpan(6, 4); // "2026" without subs
 
 ## 12. Collections, `IEnumerable` vs. `IQueryable` & `yield return`
 
-* **Generic vs. Non-Generic Collections:** Prefer generic collections (`List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`) for type safety and zero boxing over legacy non-generic `ArrayList` / `Hashtable`. Arrays are fixed-size; `List<T>` resizes dynamically.
-* **`IEnumerable<T>` vs. `IQueryable<T>`:**
-  * `IEnumerable<T>` (`System.Collections.Generic`): LINQ-to-Objects; filters **in memory** after data is loaded.
-  * `IQueryable<T>` (`System.Linq`): LINQ-to-SQL / EF Core; translates the expression tree into **SQL** so filtering/sorting happens on the database server.
-* **Deferred Execution & `yield return` vs. `return`:**
-  * LINQ queries execute only when enumerated (`foreach`, `.ToList()`, `.Count()`).
-  * `return list` builds the entire collection in memory first (*"Here is the whole box"*).
-  * `yield return` produces items lazily one at a time (*"Vending machine: take one item now, ask again for the next"*).
+* **What are Collections & LINQ in C#?** **Collections** are data structures for storing and managing groups of objects—prefer generic collections (`List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`) for type safety and zero boxing over legacy non-generic `ArrayList` / `Hashtable`. **LINQ (Language Integrated Query)** provides a unified, type-safe syntax to filter, project, and sort data across objects, SQL, and XML.
+* **What is `IEnumerable<T>` vs. `IQueryable<T>`?**
+  * **`IEnumerable<T>`** (`System.Collections.Generic`) is for **in-memory** collections (LINQ-to-Objects); filtering happens in application memory after rows are loaded.
+  * **`IQueryable<T>`** (`System.Linq`) is for **remote data sources** like EF Core / SQL; it builds an expression tree and translates filtering/sorting into **SQL** so it runs on the database server.
+* **What is Deferred Execution?** A LINQ query does **not** execute when defined—it executes only when enumerated (`foreach`, `.ToList()`, `.FirstOrDefault()`, `.Count()`).
+* **What is `yield return` vs. `return`?** A normal `return` materializes the entire list in memory before returning (*"Here is the whole box"*), whereas **`yield return`** turns a method into a lazy iterator that produces and pauses on one item at a time (*"Vending machine: take one item now, ask again for the next"*).
 
 ```csharp
 // IEnumerable (in-memory) vs IQueryable (translated to SQL WHERE in database)
@@ -431,10 +430,10 @@ IEnumerable<int> GetNumbersLazily(int max)
 ## 13. Concurrency, Thread Safety, `lock` vs. `Monitor`, `volatile` & `Task.Run`
 
 ### 13.1 `Thread` vs. `Task` vs. `async/await` vs. `Task.Run()`
-* **`Thread`:** A heavyweight OS thread (dedicated stack memory, expensive to create/context-switch).
-* **`Task`:** A logical unit of work scheduled on the **.NET ThreadPool** (or backed by OS I/O completion).
-* **`async/await`:** Non-blocking programming model for **I/O-bound** work (database calls, HTTP APIs, file I/O)—frees the thread while waiting.
-* **`Task.Run()`:** Moves **CPU-bound** work (image processing, PDF generation, compression, heavy math) onto a background ThreadPool thread so it doesn't block the caller/UI thread.
+* **What is a `Thread`?** A heavyweight OS-level execution path with its own call stack (~1 MB), expensive to create and context-switch.
+* **What is a `Task`?** A lightweight logical unit of asynchronous or parallel work managed by the **.NET ThreadPool** (or OS I/O completion ports).
+* **What is `async/await`?** A non-blocking programming model for **I/O-bound** work (database queries, HTTP calls, file I/O) that yields the thread back to the pool while waiting for the external operation.
+* **What is `Task.Run()`?** A helper that queues **CPU-bound** work (image processing, PDF generation, compression, heavy calculations) onto a background ThreadPool thread so it does not block the caller/UI thread.
 * **Pass-through rule:** If a method simply forwards an existing async operation with no extra logic, return the `Task` directly instead of wrapping it in `async`/`await`.
 
 ```csharp
@@ -456,10 +455,10 @@ await Task.Run(() => Parallel.For(0, 100, i => results.Add(i * i)));
 ```
 
 ### 13.2 `lock` vs. `Monitor`
-Most developers think `lock` and `Monitor` are unrelated—in reality, **`lock` is just syntactic sugar over `Monitor`**. The compiler lowers a `lock (obj)` block roughly into `Monitor.Enter` + `try { ... } finally { Monitor.Exit(obj); }`.
+* **What is `lock`?** A C# synchronization keyword that allows **only one thread at a time** to enter a critical section of code protecting shared state. Under the hood, `lock (obj)` is compiler syntactic sugar for `Monitor.Enter(obj)` + `try { ... } finally { Monitor.Exit(obj); }`.
+* **What is `Monitor`?** The underlying .NET synchronization class (`System.Threading.Monitor`) that provides mutual exclusion plus advanced controls **`lock` does not expose directly**—specifically **`Monitor.TryEnter(obj, timeout)`** (to avoid waiting forever) and **`Wait()` / `Pulse()` / `PulseAll()`** (thread signaling). *(On .NET 9+, `System.Threading.Lock` also offers a dedicated lock type with `EnterScope()`.)*
 
-* **Use `lock` (99% of cases):** Clean, concise, automatically releases on exception.
-* **Use `Monitor` directly:** When you need **timeouts** (`Monitor.TryEnter`) so a thread doesn't wait forever, or thread signaling (`Wait()`, `Pulse()`, `PulseAll()`). *(On .NET 9+, `System.Threading.Lock` also offers a dedicated lock type with `EnterScope()`.)*
+* **Interview rule of thumb:** Use `lock` for 99% of cases; use `Monitor` when you need a timeout or `Wait`/`Pulse`.
 
 ```csharp
 private static readonly object _sync = new();
@@ -489,15 +488,9 @@ else
 ```
 
 ### 13.3 Race Conditions, Lost Updates & `Interlocked` vs. `lock`
-A **race condition** happens when two or more threads read and modify shared state at the same time. Even `counter++` is **not** atomic—internally it executes three separate steps:
-1. **Read** current `counter`
-2. **Increment** value
-3. **Write** new value back
-
-If Thread A and Thread B both read `5`, both increment to `6` and write `6` (**lost update**: expected `7`, got `6`).
-
-* **Use `Interlocked`:** Single atomic operations on one variable (`Increment`, `Decrement`, `Exchange`, `CompareExchange`)—faster and lock-free.
-* **Use `lock`:** Protecting multiple statements or complex shared invariants.
+* **What is a Race Condition?** A concurrency bug where two or more threads access and modify the same shared data simultaneously, making the final result depend on unpredictable thread timing.
+* **What is a Lost Update?** A specific race condition where two threads read the same initial value, compute an update, and overwrite each other—for example, `counter++` is **not** atomic because internally it executes three steps (`Read → Increment → Write`). If Thread A and Thread B both read `5`, both write `6` instead of `7`.
+* **What is `Interlocked` vs. `lock`?** **`Interlocked`** provides fast, lock-free **atomic** operations on a single variable (`Increment`, `Decrement`, `Exchange`, `CompareExchange`), whereas **`lock`** protects multi-statement critical sections or complex shared state.
 
 ```csharp
 int unsafeCounter = 0;
@@ -508,8 +501,8 @@ Parallel.For(0, 1000, _ => Interlocked.Increment(ref safeCounter)); // Always 10
 ```
 
 ### 13.4 `volatile` (Memory Visibility vs. Thread Safety)
-* **Purpose:** Ensures threads always read the latest value from main memory rather than a stale CPU-cached copy (e.g., a loop stop flag).
-* **Interview trap — *Does `volatile` make `counter++` thread-safe?* No.** `volatile` only guarantees **visibility** of reads/writes; it does **not** make compound `Read → Increment → Write` operations atomic.
+* **What is `volatile`?** A field modifier that guarantees **memory visibility** across threads—telling the compiler and CPU not to cache the field in a register so every thread always reads the latest value from memory (commonly used for simple status/stop flags).
+* **Interview trap — *Does `volatile` make `counter++` thread-safe?* No.** `volatile` only guarantees visibility of individual reads and writes; it does **not** make compound `Read → Increment → Write` operations atomic.
 
 ```csharp
 class Worker
@@ -532,9 +525,9 @@ class Worker
 ```
 
 ### 13.5 Deadlock, Livelock & Thread Starvation
-* **Deadlock:** Thread A locks `A` and waits for `B`; Thread B locks `B` and waits for `A`—neither can proceed. **Fix:** Always acquire locks in the **same consistent order**, keep lock duration short, and use timeouts (`Monitor.TryEnter`).
-* **Livelock:** Threads are not blocked—they stay active reacting/retrying for each other, yet make zero progress. **Fix:** Add randomized backoff or clear coordination.
-* **Thread Starvation:** Threads never get CPU/ThreadPool time because locks are held too long or ThreadPool threads are blocked with sync-over-async (`.Result` / `.Wait()`).
+* **What is a Deadlock?** A state where two or more threads wait forever because each holds a lock the other needs (Thread A locks `A` waiting for `B`; Thread B locks `B` waiting for `A`). **Fix:** Always acquire locks in the **same consistent order**, keep lock duration short, and use timeouts (`Monitor.TryEnter`).
+* **What is a Livelock?** A state where threads are **not** blocked—they stay active continuously reacting or backing off for each other, yet make zero progress. **Fix:** Add randomized backoff or clearer coordination.
+* **What is Thread Starvation?** A condition where threads never get CPU or ThreadPool time because other threads hold locks for too long or block ThreadPool threads with synchronous waits (`.Result` / `.Wait()`).
 
 ```csharp
 // Deadlock prevention: always acquire lockA before lockB in EVERY code path

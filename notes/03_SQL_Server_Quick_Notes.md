@@ -178,18 +178,18 @@ catch
 
 ## 9. SQL Command Categories, `DELETE` vs. `TRUNCATE` vs. `DROP`, Constraints & `CHAR` vs. `VARCHAR`
 
-* **Command Categories:**
-  * **DDL:** `CREATE`, `ALTER`, `DROP`, `TRUNCATE`
-  * **DML:** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`
-  * **DCL:** `GRANT`, `REVOKE`
-  * **TCL:** `COMMIT`, `ROLLBACK`, `SAVEPOINT`
-* **`DELETE` vs. `TRUNCATE` vs. `DROP`:**
-  * `DELETE`: DML, row-by-row logged, supports `WHERE`, fires triggers, can be rolled back.
-  * `TRUNCATE`: DDL, minimally logged page deallocation, removes all rows (no `WHERE`), resets `IDENTITY`, much faster, blocked if referenced by an enabled `FOREIGN KEY` (can still be rolled back inside an explicit SQL Server transaction).
-  * `DROP`: Removes the entire table schema, data, indexes, and constraints.
-* **Constraints:** `NOT NULL`, `UNIQUE`, `PRIMARY KEY` (unique + not null), `FOREIGN KEY` (referential integrity), `CHECK`, `DEFAULT`.
-* **`CHAR` vs. `VARCHAR`:** `CHAR(n)` pads unused characters with trailing spaces (wasting space and hurting search/comparison if over-sized); `VARCHAR(n)` (or `NVARCHAR(n)` for Unicode; Oracle calls it `VARCHAR2`) stores only actual string length.
-* **Why Over-Normalization Can Slow Reads:** Heavy normalization requires multi-table `JOIN`s and maintaining indexes across many tables—selective **denormalization** trades controlled redundancy for faster read-heavy reporting.
+* **What are the Main SQL Command Categories?**
+  * **DDL (Data Definition Language):** Defines/modifies schema (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`).
+  * **DML (Data Manipulation Language):** Reads or modifies row data (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`).
+  * **DCL (Data Control Language):** Controls permissions (`GRANT`, `REVOKE`).
+  * **TCL (Transaction Control Language):** Manages transaction boundaries (`COMMIT`, `ROLLBACK`, `SAVEPOINT`).
+* **What is `DELETE` vs. `TRUNCATE` vs. `DROP`?**
+  * **`DELETE`:** A DML statement that removes specific rows matching a `WHERE` filter (logged row-by-row, fires triggers, can be rolled back).
+  * **`TRUNCATE`:** A DDL statement that removes **all** rows at once via fast page deallocation (no `WHERE`, resets `IDENTITY`, blocked by active foreign-key references).
+  * **`DROP`:** A DDL statement that permanently deletes the entire table definition, data, indexes, and constraints.
+* **What are SQL Constraints?** Rules enforced on table columns to protect data integrity: `NOT NULL`, `UNIQUE`, `PRIMARY KEY` (unique + not null), `FOREIGN KEY` (referential integrity), `CHECK` (custom condition), and `DEFAULT` (auto-value).
+* **What is `CHAR` vs. `VARCHAR`?** `CHAR(n)` is **fixed-length** and pads unused characters with trailing spaces (never use `CHAR` for variable text—it wastes space and slows searches if over-sized); `VARCHAR(n)` (or `NVARCHAR(n)` for Unicode; Oracle calls it `VARCHAR2`) is **variable-length** and stores only the actual characters.
+* **Why Can Over-Normalization Slow Performance?** Splitting data across many normalized tables forces expensive multi-table `JOIN`s and extra index maintenance on writes—selective **denormalization** trades controlled redundancy for faster read-heavy reporting.
 
 ```sql
 CREATE TABLE dbo.OrderItems
@@ -210,14 +210,14 @@ DROP TABLE dbo.StagingRows;                     -- Removes schema + data + const
 
 ## 10. Joins, Set Operators, Execution Order, `CASE` & `COALESCE`
 
-* **Joins:** `INNER JOIN` (matching rows only), `LEFT JOIN` (all left + matching right), `RIGHT JOIN` (all right + matching left), `FULL OUTER JOIN` (all from both), `CROSS JOIN` (Cartesian product).
-* **Set Operators:**
-  * `UNION` (combines and removes duplicates—sorts/hashes) vs. `UNION ALL` (keeps duplicates, **faster**).
-  * `INTERSECT` (rows in both) and `EXCEPT` (rows in first query not in second; called `MINUS` in Oracle).
-* **`WHERE` vs. `HAVING` & Logical Query Execution Order:**
-  `FROM → JOIN → ON → WHERE` (filters rows before grouping) → `GROUP BY → HAVING` (filters groups after aggregation) → `SELECT → ORDER BY → TOP / OFFSET-FETCH`.
-* **`CASE` & `COALESCE`:** `CASE WHEN ... THEN ... ELSE ... END` handles conditional logic; `COALESCE(a, b, 'fallback')` returns the first non-`NULL` expression.
-* **Scalar Function vs. Stored Procedure:** Functions (`LEN`, `ROUND`, user-defined scalar/TVF) can be called inside `SELECT`/`WHERE` and should not modify table state; Stored Procedures are precompiled batches that can execute DML, manage transactions, and return multiple result sets or output parameters.
+* **What are SQL Joins?** Operations that combine rows from two or more tables using a related column: `INNER JOIN` (matching rows only), `LEFT JOIN` (all left + matching right), `RIGHT JOIN` (all right + matching left), `FULL OUTER JOIN` (all from both), and `CROSS JOIN` (Cartesian product).
+* **What is `UNION` vs. `UNION ALL` (and `INTERSECT` / `EXCEPT`)?**
+  * **`UNION`** combines result sets and removes duplicates (extra sort/hash cost).
+  * **`UNION ALL`** combines result sets and keeps all duplicates (**faster**).
+  * **`INTERSECT`** returns rows common to both queries; **`EXCEPT`** returns rows in the first query missing from the second (called `MINUS` in Oracle).
+* **What is `WHERE` vs. `HAVING` & Logical Query Execution Order?** **`WHERE`** filters individual rows *before* grouping; **`HAVING`** filters aggregated groups *after* `GROUP BY`. SQL Server logically evaluates a query in this order: `FROM → JOIN → ON → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → TOP / OFFSET-FETCH`.
+* **What are `CASE` and `COALESCE`?** **`CASE`** (`WHEN ... THEN ... ELSE ... END`) is SQL's conditional if-then-else expression; **`COALESCE(a, b, 'fallback')`** returns the first non-`NULL` value from a list.
+* **What is a Scalar Function vs. a Stored Procedure?** A **Function** (`LEN`, `ROUND`, user-defined scalar/TVF) returns a value/table and can be used inside `SELECT`/`WHERE` without modifying table state; a **Stored Procedure** is a precompiled batch that can run DML, control transactions, and return multiple result sets or output parameters.
 
 ```sql
 -- Joins + CASE + COALESCE + GROUP BY / HAVING
@@ -269,8 +269,9 @@ END;
 
 ## 12. Views, Indexed Views, Temp Tables (`#` vs. `##`), `UPDATE JOIN` & `PIVOT`
 
-* **Standard View vs. Indexed (Materialized) View:** Standard views store only the query definition and compute at runtime. SQL Server **Indexed Views** (materialized views created `WITH SCHEMABINDING` + a unique clustered index) physically store precomputed results on disk for fast reads at the cost of write maintenance.
-* **Temp Tables:** `#LocalTemp` (scoped to current session) vs. `##GlobalTemp` (visible across all sessions until every referencing session closes), stored in `tempdb`.
+* **What is a Standard View vs. an Indexed (Materialized) View?** A **standard view** is a virtual table saved as a `SELECT` definition—it stores no data and re-runs the query on every access. A **materialized view** (called an **Indexed View** in SQL Server, created `WITH SCHEMABINDING` + a unique clustered index) physically stores the precomputed result on disk for fast reads at the cost of write maintenance.
+* **What are Local (`#`) vs. Global (`##`) Temp Tables?** Temporary tables stored in `tempdb` for intermediate results: **`#LocalTemp`** exists only for the current session and auto-drops when it ends; **`##GlobalTemp`** is visible across all sessions until every referencing session closes.
+* **What is `PIVOT`?** A relational operator that rotates unique row values from one column into multiple output columns for reporting/summaries.
 
 ```sql
 -- Local vs. Global Temp Tables
@@ -312,13 +313,13 @@ PIVOT (
 
 ## 13. ACID, Error Handling, Deadlocks, Livelocks & `WITH (NOLOCK)`
 
-* **ACID:** **Atomicity** (all or nothing), **Consistency** (valid state before/after), **Isolation** (concurrent transactions don't corrupt each other), **Durability** (committed changes survive crashes).
-* **Error Handling:** Wrap transactional DML in `BEGIN TRY ... BEGIN CATCH` and inspect `ERROR_NUMBER()` / `ERROR_MESSAGE()`, rolling back when `@@TRANCOUNT > 0`.
-* **Deadlock vs. Livelock:**
-  * **Deadlock:** Two sessions block each other holding locks; SQL Server picks a victim and rolls it back (error `1205`). Prevent by keeping transactions short and accessing tables in a consistent order.
-  * **Livelock:** Sessions aren't blocked—they stay active retrying/reacting to each other without making progress.
-* **`WITH (NOLOCK)`:** Reads without shared locks (equivalent to `READ UNCOMMITTED`), reducing read blocking on hot tables—but risks **dirty reads**, missing rows, or duplicate reads during page splits.
-* **Backups & Automation:** **Full**, **Differential**, **Transaction Log**, and **File/Filegroup** backups; **SQL Server Agent** schedules recurring jobs and maintenance plans.
+* **What is a Transaction & ACID?** A **transaction** is a unit of SQL work that either all succeeds (`COMMIT`) or all fails (`ROLLBACK`), guaranteed by **ACID**: **Atomicity** (all or nothing), **Consistency** (valid state before/after), **Isolation** (concurrent transactions don't corrupt each other), and **Durability** (committed data survives crashes).
+* **How Do You Handle Errors in SQL Server?** Wrap transactional DML in `BEGIN TRY ... BEGIN CATCH`, check `@@TRANCOUNT > 0` to `ROLLBACK`, and log `ERROR_NUMBER()` / `ERROR_MESSAGE()`.
+* **What is a Deadlock vs. a Livelock?**
+  * **Deadlock:** Two sessions block each other waiting for locks the other holds; SQL Server terminates one victim transaction (error `1205`). Prevent with short transactions and consistent table lock ordering.
+  * **Livelock:** Sessions are **not** blocked—they keep running and reacting to each other's changes without making forward progress.
+* **What is `WITH (NOLOCK)`?** A table hint (`READ UNCOMMITTED`) that reads data without acquiring shared locks—reducing read blocking on busy tables, but risking **dirty reads** (uncommitted/rolled-back data), missing rows, or duplicate reads.
+* **What are SQL Server Backups & SQL Server Agent?** **Full**, **Differential**, **Transaction Log**, and **File/Filegroup** backups protect recovery; **SQL Server Agent** schedules and monitors automated jobs and maintenance tasks.
 
 ```sql
 BEGIN TRY
@@ -337,8 +338,8 @@ END CATCH;
 
 ## 14. Window Functions, Sharding vs. Partitioning & Common SQL Queries
 
-* **`ROW_NUMBER()` vs. `RANK()` vs. `DENSE_RANK()`:** `ROW_NUMBER` gives unique sequential numbers (`1, 2, 3, 4`); `RANK` ties equal values and leaves gaps (`1, 2, 2, 4`); `DENSE_RANK` ties equal values with no gaps (`1, 2, 2, 3`).
-* **Partitioning vs. Sharding:** **Partitioning** splits one large table into smaller physical partitions inside the **same** database; **Sharding** horizontally splits data across **multiple** separate database servers/instances.
+* **What is `ROW_NUMBER()` vs. `RANK()` vs. `DENSE_RANK()`?** Window ranking functions over an `OVER (PARTITION BY ... ORDER BY ...)` window: **`ROW_NUMBER()`** assigns a unique number to every row (`1, 2, 3, 4`); **`RANK()`** gives tied rows the same number and leaves gaps (`1, 2, 2, 4`); **`DENSE_RANK()`** gives tied rows the same number with no gaps (`1, 2, 2, 3`).
+* **What is Partitioning vs. Sharding?** **Partitioning** splits one large table into smaller physical partitions inside the **same** database to speed up scans and archiving; **Sharding** horizontally distributes subsets of data across **multiple** separate database servers/instances for scale.
 
 ```sql
 -- 1. Second-highest salary per department
