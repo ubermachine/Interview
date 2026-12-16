@@ -147,6 +147,33 @@ INCLUDE (Name);
 
 *(In ADO.NET, besides `SqlDataReader` for connected forward-only reads, `SqlDataAdapter.Fill(DataTable)` supports disconnected mode and `conn.BeginTransaction()` / `Commit()` / `Rollback()` handles explicit transactions.)*
 
+```csharp
+// Disconnected DataTable + explicit SqlTransaction in ADO.NET
+await using var conn = new SqlConnection(connectionString);
+await conn.OpenAsync(ct);
+
+var dt = new DataTable();
+using (var adapter = new SqlDataAdapter("SELECT CustomerID, Name FROM dbo.Customers;", conn))
+{
+    adapter.Fill(dt);
+}
+
+await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+try
+{
+    await using var cmd = new SqlCommand("UPDATE dbo.Customers SET Name = @Name WHERE CustomerID = @Id;", conn, tx);
+    cmd.Parameters.Add("@Name", SqlDbType.VarChar, 100).Value = "Updated";
+    cmd.Parameters.Add("@Id", SqlDbType.Int).Value = 1;
+    await cmd.ExecuteNonQueryAsync(ct);
+    await tx.CommitAsync(ct);
+}
+catch
+{
+    await tx.RollbackAsync(ct);
+    throw;
+}
+```
+
 ---
 
 ## 9. SQL Command Categories, `DELETE` vs. `TRUNCATE` vs. `DROP`, Constraints & `CHAR` vs. `VARCHAR`
@@ -164,6 +191,21 @@ INCLUDE (Name);
 * **`CHAR` vs. `VARCHAR`:** `CHAR(n)` pads unused characters with trailing spaces (wasting space and hurting search/comparison if over-sized); `VARCHAR(n)` (or `NVARCHAR(n)` for Unicode; Oracle calls it `VARCHAR2`) stores only actual string length.
 * **Why Over-Normalization Can Slow Reads:** Heavy normalization requires multi-table `JOIN`s and maintaining indexes across many tables—selective **denormalization** trades controlled redundancy for faster read-heavy reporting.
 
+```sql
+CREATE TABLE dbo.OrderItems
+(
+    OrderItemID INT IDENTITY(1,1) PRIMARY KEY,
+    OrderID     INT NOT NULL CONSTRAINT FK_OrderItems_Orders FOREIGN KEY REFERENCES dbo.Orders(OrderID),
+    SkuCode     VARCHAR(20) NOT NULL CONSTRAINT UQ_OrderItems_Sku UNIQUE,
+    Qty         INT NOT NULL CONSTRAINT CK_OrderItems_Qty CHECK (Qty > 0),
+    CreatedAt   DATETIME2 NOT NULL CONSTRAINT DF_OrderItems_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+DELETE FROM dbo.OrderItems WHERE OrderID = 101; -- Logged, fires triggers, supports WHERE
+TRUNCATE TABLE dbo.StagingRows;                 -- Fast page deallocation, resets IDENTITY
+DROP TABLE dbo.StagingRows;                     -- Removes schema + data + constraints
+```
+
 ---
 
 ## 10. Joins, Set Operators, Execution Order, `CASE` & `COALESCE`
@@ -176,6 +218,29 @@ INCLUDE (Name);
   `FROM → JOIN → ON → WHERE` (filters rows before grouping) → `GROUP BY → HAVING` (filters groups after aggregation) → `SELECT → ORDER BY → TOP / OFFSET-FETCH`.
 * **`CASE` & `COALESCE`:** `CASE WHEN ... THEN ... ELSE ... END` handles conditional logic; `COALESCE(a, b, 'fallback')` returns the first non-`NULL` expression.
 * **Scalar Function vs. Stored Procedure:** Functions (`LEN`, `ROUND`, user-defined scalar/TVF) can be called inside `SELECT`/`WHERE` and should not modify table state; Stored Procedures are precompiled batches that can execute DML, manage transactions, and return multiple result sets or output parameters.
+
+```sql
+-- Joins + CASE + COALESCE + GROUP BY / HAVING
+SELECT
+    d.DeptName,
+    COUNT(e.EmpID) AS ActiveCount,
+    COALESCE(MAX(e.Bonus), 0) AS MaxBonus,
+    CASE
+        WHEN AVG(e.Salary) >= 100000 THEN 'High'
+        WHEN AVG(e.Salary) >= 50000  THEN 'Medium'
+        ELSE 'Low'
+    END AS PayBand
+FROM dbo.Departments AS d
+LEFT JOIN dbo.Employees AS e
+    ON e.DeptID = d.DeptID AND e.IsActive = 1
+GROUP BY d.DeptName
+HAVING COUNT(e.EmpID) >= 2;
+
+-- UNION (deduplicates) vs. UNION ALL (faster, keeps duplicates)
+SELECT Name FROM dbo.Customers
+UNION ALL
+SELECT Name FROM dbo.Employees;
+```
 
 ---
 
@@ -208,6 +273,20 @@ END;
 * **Temp Tables:** `#LocalTemp` (scoped to current session) vs. `##GlobalTemp` (visible across all sessions until every referencing session closes), stored in `tempdb`.
 
 ```sql
+-- Local vs. Global Temp Tables
+CREATE TABLE #LocalTemp (ID INT, Name VARCHAR(50));
+CREATE TABLE ##GlobalTemp (ID INT, Status VARCHAR(20));
+
+-- Indexed (Materialized) View in SQL Server
+CREATE OR ALTER VIEW dbo.v_DailySales
+WITH SCHEMABINDING
+AS
+SELECT SaleDate, COUNT_BIG(*) AS OrderCount, SUM(ISNULL(Amount, 0)) AS TotalAmount
+FROM dbo.Sales
+GROUP BY SaleDate;
+GO
+CREATE UNIQUE CLUSTERED INDEX CX_v_DailySales ON dbo.v_DailySales (SaleDate);
+
 -- Real-world set-based UPDATE with JOIN + WITH (NOLOCK)
 UPDATE crds
 SET crds.DisputeId = crc.rec_id
@@ -241,6 +320,19 @@ PIVOT (
 * **`WITH (NOLOCK)`:** Reads without shared locks (equivalent to `READ UNCOMMITTED`), reducing read blocking on hot tables—but risks **dirty reads**, missing rows, or duplicate reads during page splits.
 * **Backups & Automation:** **Full**, **Differential**, **Transaction Log**, and **File/Filegroup** backups; **SQL Server Agent** schedules recurring jobs and maintenance plans.
 
+```sql
+BEGIN TRY
+    BEGIN TRANSACTION;
+        UPDATE dbo.Accounts SET Balance -= 500 WHERE AccountID = 1;
+        UPDATE dbo.Accounts SET Balance += 500 WHERE AccountID = 2;
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    SELECT ERROR_NUMBER() AS ErrorNo, ERROR_MESSAGE() AS ErrorMsg;
+END CATCH;
+```
+
 ---
 
 ## 14. Window Functions, Sharding vs. Partitioning & Common SQL Queries
@@ -269,7 +361,15 @@ ORDER BY salary DESC;
 UPDATE dbo.employees
 SET gender = CASE gender WHEN 'M' THEN 'F' WHEN 'F' THEN 'M' ELSE gender END;
 
--- 4. Find employees earning more than their manager (Self-Join)
+-- 4. Find & remove duplicate rows keeping the lowest ID
+WITH DupCTE AS (
+    SELECT EmployeeID,
+           ROW_NUMBER() OVER (PARTITION BY Email ORDER BY EmployeeID) AS rn
+    FROM dbo.employees
+)
+DELETE FROM DupCTE WHERE rn > 1;
+
+-- 5. Find employees earning more than their manager (Self-Join)
 SELECT e.EmployeeID, e.Salary
 FROM dbo.Employee AS e
 JOIN dbo.Employee AS m ON e.ManagerID = m.EmployeeID

@@ -243,44 +243,93 @@ int unboxed = (int)boxed;  // Unboxing (must match original type)
 
 ---
 
-## 9. `sealed`, `readonly` vs. `const`, Extension Methods & Method Hiding
+## 9. `sealed`, `readonly` vs. `const`, Static Members, Extension Methods & Method Hiding
 
 * **`sealed`:** Prevents a class from being inherited (`sealed class MyClass`) or prevents a derived `override` method from being overridden further.
 * **`const` vs. `readonly`:**
-  * `const`: Compile-time constant, implicitly `static`, must be initialized at declaration with a literal/compile-time expression.
-  * `readonly`: Runtime constant, assignable **at declaration** or **inside a constructor** (`static readonly` for type-level, instance `readonly` per object).
+  * `const`: Compile-time constant, implicitly `static`, must be initialized at declaration with a compile-time expression.
+  * `readonly`: Runtime constant, assignable **at declaration** or **inside a constructor**.
+* **Static Members in Non-Static Classes & Private Constructors:** A non-static class can still declare `static` fields/methods (e.g., an instance counter or factory). A `private` constructor blocks external `new` instantiation.
 * **Extension Methods:** Static methods inside a `static` class using `this` on the first parameter to add behavior to an existing type without modifying its source.
-* **Static Members in Non-Static Classes & Private Constructors:** A non-static class can still declare `static` fields/methods. A `private` constructor blocks external `new` instantiation (used in Singleton or static-factory classes).
 * **Method Hiding (`new` keyword) vs. Overriding (`virtual`/`override`):** Overriding participates in runtime polymorphism; `new` hides the base method only when called through the derived reference (calling through a base reference still runs the base method).
-* **Explicit Interface Implementation:** Resolves method-name collisions when implementing multiple interfaces (`void IPrinter.Print()` / `void IScanner.Print()`).
+* **Explicit Interface Implementation:** Resolves method-name collisions when a class implements multiple interfaces with matching signatures.
 
 ```csharp
-public class BaseClass
+// 1. sealed class & sealed override
+public class BaseLogger
 {
-    public virtual void Greet() => Console.WriteLine("Base virtual");
-    public void Show() => Console.WriteLine("Base hidden");
+    public virtual void Write(string msg) => Console.WriteLine(msg);
 }
 
-public class DerivedClass : BaseClass
+public class FileLog : BaseLogger
 {
-    public override void Greet() => Console.WriteLine("Derived override");
-    public new void Show() => Console.WriteLine("Derived hiding");
+    public sealed override void Write(string msg) => Console.WriteLine($"File: {msg}");
 }
 
-BaseClass b = new DerivedClass();
-b.Greet(); // Output: Derived override (runtime polymorphism)
-b.Show();  // Output: Base hidden (method hiding is resolved by variable type)
+public sealed class FinalConfig { public string Env => "Prod"; } // Cannot be inherited
 
+// 2. const vs. readonly, static members in non-static class, private constructor
+public class AppSettings
+{
+    public const int MaxRetries = 3;          // Compile-time constant (implicitly static)
+    public readonly string EnvironmentName;   // Set at runtime in constructor
+    public static int InstanceCount { get; private set; } // Static member in non-static class
+
+    private AppSettings(string env)           // Private constructor blocks external `new`
+    {
+        EnvironmentName = env;
+        InstanceCount++;
+    }
+
+    public static AppSettings Create(string env) => new(env); // Static factory
+}
+
+// 3. Extension Method (static method in static class with `this` first parameter)
 public static class StringExtensions
 {
     public static int WordCount(this string str) =>
         str.Split([' ', '.', '?'], StringSplitOptions.RemoveEmptyEntries).Length;
 }
+
+int words = "Hello C# extension methods".WordCount(); // Output: 4
+
+// 4. Method Hiding (`new`) vs. Overriding (`override`)
+public class BaseClass
+{
+    public virtual void Greet() => Console.WriteLine("Base virtual");
+    public void Show() => Console.WriteLine("Base Show");
+}
+
+public class DerivedClass : BaseClass
+{
+    public override void Greet() => Console.WriteLine("Derived override");
+    public new void Show() => Console.WriteLine("Derived new (hiding)");
+}
+
+BaseClass asBase = new DerivedClass();
+DerivedClass asDerived = new DerivedClass();
+asBase.Greet();    // Output: Derived override (runtime polymorphism)
+asBase.Show();     // Output: Base Show (method hiding follows variable type!)
+asDerived.Show();  // Output: Derived new (hiding)
+
+// 5. Explicit Interface Implementation (resolves name collision)
+public interface IPrinter { void Print(); }
+public interface IScanner { void Print(); }
+
+public class MultiFunctionDevice : IPrinter, IScanner
+{
+    void IPrinter.Print() => Console.WriteLine("Printing...");
+    void IScanner.Print() => Console.WriteLine("Scanning...");
+}
+
+var mfd = new MultiFunctionDevice();
+((IPrinter)mfd).Print(); // Printing...
+((IScanner)mfd).Print(); // Scanning...
 ```
 
 ---
 
-## 10. CLR Compilation, Garbage Collection & `IDisposable`
+## 10. CLR Compilation, Garbage Collection, Finalizers & `IDisposable`
 
 * **Execution Pipeline:** C# Source (`.cs`) → **Roslyn Compiler** → **IL (Intermediate Language)** in `.dll`/`.exe` → **CLR + JIT Compiler** → Native Machine Code executed on CPU.
 * **Garbage Collector (GC):** Automatically reclaims unused **managed** heap memory (mark-and-sweep across Generations 0, 1, and 2). Avoid calling `GC.Collect()` manually in normal application code.
@@ -294,18 +343,31 @@ public static class StringExtensions
 public class FileLogger(string path) : IDisposable
 {
     private readonly StreamWriter _writer = new(path);
+    private bool _disposed;
 
     public void Log(string message) => _writer.WriteLine(message);
-    public void Dispose() => _writer.Dispose();
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _writer.Dispose();
+        _disposed = true;
+        GC.SuppressFinalize(this); // Skip finalizer since cleanup already happened
+    }
+
+    // Finalizer (fallback called by GC only if caller forgot Dispose)
+    ~FileLogger() => _writer.Dispose();
 }
 
-using var logger = new FileLogger("app.log");
-logger.Log("Started"); // Dispose() runs automatically at end of scope
+using (var logger = new FileLogger("app.log"))
+{
+    logger.Log("Started");
+} // Dispose() runs automatically here
 ```
 
 ---
 
-## 11. Parameter Modifiers (`ref`, `out`, `in`) & `Span<T>`
+## 11. Parameter Modifiers (`ref`, `out`, `in`), `StringBuilder` & `Span<T>`
 
 | Modifier | Caller Must Initialize? | Inside Method | Typical Use |
 | :--- | :--- | :--- | :--- |
@@ -316,14 +378,25 @@ logger.Log("Started"); // Dispose() runs automatically at end of scope
 * **`string` vs. `StringBuilder` vs. `Span<char>`:**
   * `string` is immutable (repeated concatenation allocates new strings).
   * `StringBuilder` is mutable and avoids intermediate allocations in loops.
-  * `Span<T>` (`stackalloc` or slice of array/string `ReadOnlySpan<char>`) is a stack-only view for zero-heap-allocation slicing and parsing.
+  * `Span<T>` / `ReadOnlySpan<char>` is a stack-only view for zero-heap-allocation slicing and parsing.
 
 ```csharp
 void DoubleRef(ref int x) => x *= 2;
 void InitOut(out int y) => y = 10;
 void PrintIn(in int z) => Console.WriteLine(z);
 
-Span<int> numbers = stackalloc int[5]; // Stack-only, zero heap allocation
+int a = 5;
+DoubleRef(ref a);     // a is now 10
+InitOut(out int b);   // b did not need initialization; now 10
+PrintIn(in a);        // Read-only reference
+
+// StringBuilder for repeated mutations
+var sb = new System.Text.StringBuilder();
+for (int i = 0; i < 3; i++) sb.Append(i).Append(',');
+
+// Span<T> & ReadOnlySpan<char> (zero heap allocation)
+Span<int> numbers = stackalloc int[5];
+ReadOnlySpan<char> slice = "Order-2026-001".AsSpan(6, 4); // "2026" without substring allocation
 ```
 
 ---
@@ -340,16 +413,22 @@ Span<int> numbers = stackalloc int[5]; // Stack-only, zero heap allocation
   * `yield return` produces items lazily one at a time (*"Vending machine: take one item now, ask again for the next"*).
 
 ```csharp
+// IEnumerable (in-memory) vs IQueryable (translated to SQL WHERE in database)
+IEnumerable<User> memQuery = usersList.Where(u => u.IsActive);          // Runs in .NET memory
+IQueryable<User> dbQuery = dbContext.Users.Where(u => u.IsActive);    // Deferred until ToListAsync()
+var activeUsers = await dbQuery.ToListAsync();                        // Executes SELECT ... WHERE IsActive = 1
+
+// yield return (streams one item at a time without allocating a 1M-item List)
 IEnumerable<int> GetNumbersLazily(int max)
 {
     for (int i = 1; i <= max; i++)
-        yield return i; // No list allocated upfront
+        yield return i;
 }
 ```
 
 ---
 
-## 13. Concurrency, Thread Safety, `lock` vs. `Monitor` & `Task.Run`
+## 13. Concurrency, Thread Safety, `lock` vs. `Monitor`, `volatile` & `Task.Run`
 
 * **`Thread` vs. `Task` vs. `async/await`:**
   * `Thread` is a heavyweight OS thread.
@@ -358,6 +437,34 @@ IEnumerable<int> GetNumbersLazily(int max)
 * **`lock` vs. `Monitor` vs. `Interlocked` vs. `volatile`:**
   * `lock (obj)` is compiler syntactic sugar over `Monitor.Enter` + `try/finally` + `Monitor.Exit`. Use `Monitor.TryEnter(obj, timeout)` when you need a timeout instead of waiting forever (or `Wait()`/`Pulse()`/`PulseAll()`).
   * `volatile` guarantees cross-thread **memory visibility** (prevents stale CPU/register caching of a flag like `volatile bool _stop`), **not atomicity** (`counter++` is Read + Increment + Write, so `volatile` does **not** make `counter++` thread-safe—use `Interlocked.Increment(ref counter)` or `lock`).
+
+```csharp
+private static readonly object _sync = new();
+private static volatile bool _stop;
+private static int _counter;
+
+// 1. Atomic increment (faster than lock for a single counter)
+Parallel.For(0, 1000, _ => Interlocked.Increment(ref _counter));
+
+// 2. Monitor.TryEnter with timeout (avoids hanging forever)
+if (Monitor.TryEnter(_sync, TimeSpan.FromSeconds(2)))
+{
+    try { _counter++; }
+    finally { Monitor.Exit(_sync); }
+}
+
+// 3. volatile visibility flag (safe for simple stop signal, NOT for counter++)
+Task.Run(() =>
+{
+    while (!_stop) { /* poll or work */ }
+    Console.WriteLine("Stopped cleanly");
+});
+_stop = true;
+
+// 4. CPU-bound offload (Task.Run) vs I/O-bound (async/await) + ConcurrentBag<T>
+var results = new System.Collections.Concurrent.ConcurrentBag<int>();
+await Task.Run(() => Parallel.For(0, 100, i => results.Add(i * i)));
+```
 
 | Concurrency Bug | Cause | Fix |
 | :--- | :--- | :--- |

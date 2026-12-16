@@ -112,6 +112,15 @@ builder.Services.AddSingleton<IMemoryCache, MemoryCache>(); // One instance for 
 * **If One Handler Throws in a Multicast Delegate:** Invocation stops at the throwing handler and later subscribers never run. Iterate `GetInvocationList()` with `try/catch` to isolate failures:
 
 ```csharp
+// Raw multicast delegate vs. encapsulated event
+public delegate void Notify();
+
+Notify raw = () => Console.WriteLine("Email");
+raw += () => Console.WriteLine("SMS");
+raw();       // Runs Email, then SMS
+// raw = null; // Allowed outside if using raw delegate! (risky)
+
+// Encapsulated event + safe exception isolation across subscribers
 public class OrderPublisher
 {
     public event Action? OrderPlaced;
@@ -126,6 +135,12 @@ public class OrderPublisher
         }
     }
 }
+
+var pub = new OrderPublisher();
+pub.OrderPlaced += () => Console.WriteLine("Email sent");
+pub.OrderPlaced += () => throw new InvalidOperationException("SMS gateway down");
+pub.OrderPlaced += () => Console.WriteLine("Push sent"); // Still runs thanks to GetInvocationList()
+pub.PlaceOrder();
 ```
 
 ---
@@ -141,6 +156,20 @@ public class OrderPublisher
 
 * **Worker Threads vs. Scoped Services:** Even though IIS/Kestrel reuses ThreadPool worker threads across different HTTP requests, ASP.NET Core creates and disposes a fresh DI scope **per HTTP request** (both IIS In-Process in `w3wp.exe` and Out-Of-Process/Kestrel).
 * **Scoped Logger Reasoning:** A scoped logger isolates request context per HTTP request without the allocation overhead of creating a new logger on every injection (`Transient`) or mixing cross-request state (`Singleton`).
+
+```csharp
+// Registering scoped service & using ILogger<T>
+builder.Services.AddScoped<IOrderRepository, OrderRepository>();
+
+public class OrderService(ILogger<OrderService> logger, IOrderRepository repo)
+{
+    public Task ProcessAsync(int id)
+    {
+        logger.LogInformation("Processing order {OrderId}", id);
+        return repo.SaveAsync(id);
+    }
+}
+```
 
 ### 2. Request Delegates & Middleware (`app.Use` vs. `app.Run`)
 * **`app.Use(async (context, next) => ...)`:** Chainable middleware—runs pre-processing, calls `await next()`, then runs post-processing.
@@ -158,6 +187,18 @@ public class TimingMiddleware(RequestDelegate next)
         Console.WriteLine($"After: {context.Response.StatusCode}");
     }
 }
+
+public static class TimingMiddlewareExtensions
+{
+    public static IApplicationBuilder UseTiming(this IApplicationBuilder app) =>
+        app.UseMiddleware<TimingMiddleware>();
+}
+
+// Pipeline setup in Program.cs
+app.UseStaticFiles();
+app.UseTiming();
+app.Use(async (ctx, next) => { await next(); }); // Chainable
+app.Run(async ctx => await ctx.Response.WriteAsync("Terminal response")); // Ends pipeline
 ```
 
 ### 3. ASP.NET Core Filter Execution Order
@@ -169,13 +210,85 @@ public class TimingMiddleware(RequestDelegate next)
 6. **Result Filter** (`IResultFilter` — runs before/after action result execution)
 7. **Middleware** (outgoing response)
 
+```csharp
+public class CustomAuthFilter : IAuthorizationFilter
+{
+    public void OnAuthorization(AuthorizationFilterContext context)
+    {
+        if (!context.HttpContext.User.Identity?.IsAuthenticated ?? true)
+            context.Result = new UnauthorizedResult(); // Short-circuit early
+    }
+}
+
+public class CustomActionFilter : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (!context.ModelState.IsValid)
+            context.Result = new BadRequestObjectResult(context.ModelState);
+    }
+
+    public void OnActionExecuted(ActionExecutedContext context) =>
+        Console.WriteLine($"Executed: {context.ActionDescriptor.DisplayName}");
+}
+
+public class CustomExceptionFilter : IExceptionFilter
+{
+    public void OnException(ExceptionContext context)
+    {
+        context.Result = new ObjectResult("Something went wrong") { StatusCode = 500 };
+        context.ExceptionHandled = true;
+    }
+}
+
+// Register globally or per controller/action:
+builder.Services.AddControllers(o => o.Filters.Add<CustomExceptionFilter>());
+```
+
 ### 4. Configuration, Caching, Logging, Auth & HTTP Verbs
 * **Configuration & State:** Store settings in `appsettings.json`, environment variables, database (dynamic config), or Azure Key Vault (secrets). In web apps, manage state via cookies, query strings, distributed/session state, or stateless tokens (classic MVC also has `ViewBag` [dynamic] and `ViewData` [dictionary]).
-* **In-Memory Caching (`IMemoryCache`):** Register `builder.Services.AddMemoryCache()`, check `_cache.TryGetValue(key, out value)`, and set `MemoryCacheEntryOptions().SetAbsoluteExpiration(...)`.
-* **Structured Logging (`Serilog`):** Configure `Serilog.AspNetCore` with sinks (`Console`, `File` with `rollingInterval: RollingInterval.Day`, JSON formatter, or `MSSqlServer`) and call `Log.CloseAndFlush()` on shutdown.
-* **JWT Structure:** `Header.Payload.Signature` (Base64Url-encoded algorithm/type + claims + HMAC/RSA signature) validated by `Microsoft.AspNetCore.Authentication.JwtBearer`.
+* **In-Memory Caching (`IMemoryCache`):** Check `_cache.TryGetValue(key, out value)` before hitting the DB/API and set expiration.
+* **Structured Logging (`Serilog`):** Write daily rolling logs to file/console/SQL and flush on shutdown.
+* **JWT Structure:** `Header.Payload.Signature` (Base64Url-encoded algorithm/type + claims + HMAC/RSA signature) validated by `JwtBearer`.
 * **HTTP Verbs & Status Codes:**
   * `POST` creates a new resource (non-idempotent); `PUT` replaces an existing resource (idempotent); `PATCH` applies a partial update.
   * Common codes: `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `500 Internal Server Error`.
 * **.NET Framework vs. .NET Core / .NET 8+:** .NET Core+ is cross-platform (Linux/macOS/Windows), open-source, modular, and uses `Program.cs` (`WebApplication` Generic Host) instead of Windows-only .NET Framework / legacy `Startup.cs` + `RouteConfig.cs`.
 * **ORM & `DbContext`:** EF Core (`DbContext` + Code-First Migrations) vs. Dapper (lightweight micro-ORM) vs. ADO.NET (`SqlConnection` / `SqlDataAdapter`).
+
+```csharp
+// IMemoryCache example
+public class ProductService(IMemoryCache cache)
+{
+    public async Task<List<string>> GetProductsAsync()
+    {
+        if (!cache.TryGetValue("Products", out List<string>? items))
+        {
+            items = ["Card", "Loan"]; // Simulate DB fetch
+            cache.Set("Products", items, new MemoryCacheEntryOptions()
+                .SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+        }
+        return items!;
+    }
+}
+
+// Serilog + JWT setup in Program.cs
+Log.Logger = new LoggerConfiguration()
+    .WriteTo.Console()
+    .WriteTo.File("Logs/app-.txt", rollingInterval: RollingInterval.Day)
+    .CreateLogger();
+builder.Host.UseSerilog();
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidIssuer = "api.myapp.com",
+            ValidAudience = "myapp-clients"
+        };
+    });
+```

@@ -66,6 +66,36 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 * **CQRS (Command Query Responsibility Segregation):** Separates **Commands** (write/mutate state, return no domain data) from **Queries** (read state, no side effects), enabling independent scaling and optimized read models.
 * **MediatR:** Implements the Mediator pattern in .NET—decouples controllers from handlers by dispatching commands, queries, and notifications. *(Note: CQRS is an architectural pattern and does not strictly require MediatR.)*
 
+```csharp
+// Order Orchestrator with compensating rollback if Payment fails
+public async Task PlaceOrderAsync(Order order)
+{
+    await orderService.CreateOrderAsync(order);
+    await inventoryService.ReserveAsync(order);
+
+    try
+    {
+        await paymentService.PayAsync(order);
+        await shippingService.CreateShipmentAsync(order);
+    }
+    catch
+    {
+        await inventoryService.ReleaseAsync(order); // Compensating rollback
+        await orderService.CancelAsync(order);
+        throw;
+    }
+}
+
+// CQRS Command + MediatR Handler
+public record CreateOrderCommand(int CustomerId, decimal Amount) : IRequest<int>;
+
+public class CreateOrderHandler(IOrderRepository repo) : IRequestHandler<CreateOrderCommand, int>
+{
+    public Task<int> Handle(CreateOrderCommand cmd, CancellationToken ct) =>
+        repo.InsertAsync(cmd.CustomerId, cmd.Amount, ct);
+}
+```
+
 ---
 
 ## Asynchronous Messaging & RabbitMQ
@@ -83,3 +113,22 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   * **Prefetch Count & Competing Consumers:** `Prefetch` caps unacknowledged messages per consumer; multiple consumer instances on one queue load-balance work (note: ordering is preserved only for a single queue with a single consumer).
   * **DLQ, TTL & Poison Messages:** Messages that fail repeatedly (e.g., invalid JSON/schema) route to a **Dead Letter Queue (DLQ)** after retries; **TTL** expires time-sensitive messages like OTPs.
   * **Idempotency:** Consumers must safely ignore duplicate deliveries (e.g., track processed `OrderId` / `MessageId` so a retry never double-charges).
+
+```csharp
+// Durable queue + persistent message + Manual ACK + Idempotent consumer pattern
+await channel.QueueDeclareAsync(queue: "payment.queue", durable: true, exclusive: false, autoDelete: false);
+await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 5, global: false);
+
+var props = new BasicProperties { Persistent = true, MessageId = orderId.ToString() };
+await channel.BasicPublishAsync(exchange: "orders.topic", routingKey: "order.created",
+    mandatory: true, basicProperties: props, body: payloadBytes);
+
+// Consumer side: manual BasicAck only after idempotent processing succeeds
+if (await processedStore.AlreadyHandledAsync(messageId))
+{
+    await channel.BasicAckAsync(deliveryTag, multiple: false); // Ignore duplicate safely
+    return;
+}
+await paymentProcessor.ChargeAsync(orderId);
+await channel.BasicAckAsync(deliveryTag, multiple: false);
+```

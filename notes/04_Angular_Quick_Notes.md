@@ -105,16 +105,20 @@ export class DemoService {
 
 Every Angular component combines a **class** (logic), **template** (HTML), **styles** (CSS/SCSS), and **`@Component` metadata**.
 
-* **4 Data Binding Modes:**
-  * Interpolation: `{{ title }}`
-  * Property binding: `[src]="imageUrl"`
-  * Event binding: `(click)="onClick()"`
-  * Two-way binding: `[(ngModel)]="name"` (requires `FormsModule`)
+* **4 Data Binding Modes:** Interpolation (`{{ title }}`), Property (`[src]="url"`), Event (`(click)="save()"`), Two-way (`[(ngModel)]="name"`, requires `FormsModule`).
 * **Essential Decorators:**
   * **Class:** `@Component`, `@Directive`, `@Pipe`, `@Injectable`
   * **Property:** `@Input()`, `@Output()`, `@ViewChild()` (template/child component), `@ContentChild()` (projected `<ng-content>`)
   * **Method/Property Host:** `@HostListener`, `@HostBinding`
   * **DI Parameter:** `@Inject`, `@Self`, `@SkipSelf`, `@Optional`
+
+```html
+<!-- 4 Data Binding Modes -->
+<h1>{{ title }}</h1>
+<img [src]="avatarUrl" alt="Avatar" />
+<input [(ngModel)]="username" />
+<button (click)="save()">Save</button>
+```
 
 ---
 
@@ -129,6 +133,23 @@ Every Angular component combines a **class** (logic), **template** (HTML), **sty
 7. **`ngAfterViewChecked`** — runs after every check of the component's view and child views.
 8. **`ngOnDestroy`** — runs just before destruction (unsubscribe observables, clear timers).
 
+```typescript
+export class LifecycleComponent implements
+  OnChanges, OnInit, DoCheck, AfterContentInit, AfterContentChecked,
+  AfterViewInit, AfterViewChecked, OnDestroy {
+  @Input() data = '';
+
+  ngOnChanges(changes: SimpleChanges) { console.log('1. ngOnChanges', changes); }
+  ngOnInit() { console.log('2. ngOnInit'); }
+  ngDoCheck() { console.log('3. ngDoCheck'); }
+  ngAfterContentInit() { console.log('4. ngAfterContentInit'); }
+  ngAfterContentChecked() { console.log('5. ngAfterContentChecked'); }
+  ngAfterViewInit() { console.log('6. ngAfterViewInit'); }
+  ngAfterViewChecked() { console.log('7. ngAfterViewChecked'); }
+  ngOnDestroy() { console.log('8. ngOnDestroy (cleanup)'); }
+}
+```
+
 ---
 
 ## 6. Component Communication
@@ -138,6 +159,21 @@ Every Angular component combines a **class** (logic), **template** (HTML), **sty
 * **Sibling / Unrelated Components:** Shared `@Injectable({ providedIn: 'root' })` service exposing a `BehaviorSubject` (`asObservable()`) or Angular `signal()`.
 
 ```typescript
+// Parent <-> Child (@Input & @Output)
+@Component({
+  selector: 'app-child',
+  standalone: true,
+  template: `
+    <p>{{ message() }}</p>
+    <button (click)="reply.emit('Ack from child')">Reply</button>
+  `,
+})
+export class ChildComponent {
+  readonly message = input<string>('');
+  readonly reply = output<string>();
+}
+
+// Sibling communication via SharedService
 @Injectable({ providedIn: 'root' })
 export class SharedService {
   private readonly messageSource = new BehaviorSubject<string>('Initial');
@@ -180,7 +216,44 @@ export class SharedService {
   * **Reactive (`ReactiveFormsModule` + `FormGroup` / `FormControl` / `Validators`):** Defined and tested in TypeScript; best for complex, dynamic forms.
 * **Custom Pipe:** Implement `PipeTransform` (`@Pipe({ name: 'reverseText', standalone: true })`).
 * **Lazy Loading:** Load route modules/components on demand (`loadChildren` / `loadComponent`) to shrink the initial bundle.
-* **Route Guards & HTTP Interceptors:** Guards (`CanActivate` / functional `CanActivateFn`) protect routes; Interceptors attach auth headers (`Authorization: Bearer <token>`) and handle global HTTP errors.
+* **Route Guards & HTTP Interceptors:** Guards (`CanActivateFn`) protect routes; functional Interceptors (`HttpInterceptorFn`) attach auth headers (`Authorization: Bearer <token>`) and handle global HTTP errors.
+
+```typescript
+// 1. Reactive Form in TypeScript
+export class LoginComponent {
+  readonly form = new FormGroup({
+    username: new FormControl('', [Validators.required, Validators.minLength(3)]),
+  });
+
+  onSubmit(): void {
+    if (this.form.valid) console.log(this.form.value);
+  }
+}
+
+// 2. Custom Pipe: {{ 'Angular' | reverseText }} -> ralugnA
+@Pipe({ name: 'reverseText', standalone: true })
+export class ReverseTextPipe implements PipeTransform {
+  transform(value: string): string {
+    return value.split('').reverse().join('');
+  }
+}
+
+// 3. Lazy Loading + Functional Guard & Interceptor
+export const routes: Routes = [
+  {
+    path: 'dashboard',
+    canActivate: [() => inject(AuthService).isLoggedIn() || inject(Router).createUrlTree(['/login'])],
+    loadComponent: () => import('./dashboard.component').then((m) => m.DashboardComponent),
+  },
+];
+
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = localStorage.getItem('token');
+  return token
+    ? next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }))
+    : next(req);
+};
+```
 
 ---
 
@@ -193,3 +266,33 @@ export class SharedService {
 * **`Observable` vs. `Subject`:** Standard `Observable` is typically unicast/cold (starts per subscriber); `Subject` is multicast/hot and can both emit (`.next()`) and be subscribed to by multiple listeners.
 * **Concurrent API Calls:** `forkJoin({ users, orders })` waits for all observables to complete in parallel; `combineLatest([a$, b$])` re-emits whenever any source emits after all have emitted once.
 * **Angular vs. AngularJS:** AngularJS (1.x) was JavaScript + `$scope`/two-way digest cycles; modern Angular (2+) is TypeScript-based with components, hierarchical DI, RxJS, Signals, and AOT compilation.
+
+```typescript
+// 1. OnPush + NgZone + manual ChangeDetectorRef
+@Component({
+  selector: 'app-perf',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<p>{{ status }}</p>`,
+})
+export class PerfComponent implements OnInit {
+  private readonly ngZone = inject(NgZone);
+  private readonly cdr = inject(ChangeDetectorRef);
+  status = 'Idle';
+
+  ngOnInit(): void {
+    this.ngZone.runOutsideAngular(() => {
+      setTimeout(() => {
+        this.status = 'Done';
+        this.ngZone.run(() => this.cdr.detectChanges());
+      }, 1000);
+    });
+  }
+}
+
+// 2. Concurrent API calls: forkJoin (once all complete) vs combineLatest (on any update)
+forkJoin({
+  users: this.http.get('/api/users'),
+  orders: this.http.get('/api/orders'),
+}).subscribe(({ users, orders }) => console.log(users, orders));
+```
